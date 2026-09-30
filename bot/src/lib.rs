@@ -4,6 +4,9 @@ use std::collections::BTreeMap;
 use std::fs;
 use std::path::Path;
 
+mod runtime;
+pub use runtime::{sha256_bytes, sha256_file, AuditEvent, RuntimeLock, RuntimeState};
+
 #[derive(Debug, Clone)]
 enum JsonValue {
     Null,
@@ -443,20 +446,50 @@ impl Default for AppConfig {
 }
 impl AppConfig {
     pub fn validate(&self, enable_live: bool) -> Result<(), String> {
-        if self.risk.wallet <= 0.0
-            || self.risk.min_bet <= 0.0
-            || self.risk.max_wallet_pct <= 0.0
-            || self.risk.max_wallet_pct > 1.0
+        self.risk.validate()?;
+        let _ = enable_live;
+        if self.mode == Mode::Live {
+            return Err("live trading is permanently disabled in this build".into());
+        }
+        Ok(())
+    }
+}
+
+impl RiskConfig {
+    pub fn validate(&self) -> Result<(), String> {
+        let finite = [
+            self.wallet,
+            self.min_bet,
+            self.max_wallet_pct,
+            self.max_stake_abs,
+            self.kelly_cap,
+            self.min_edge,
+            self.min_fill,
+            self.max_fill,
+            self.spread_fee,
+            self.gas_fee,
+            self.slippage_abs,
+        ]
+        .into_iter()
+        .all(f64::is_finite);
+        if !finite
+            || self.wallet <= 0.0
+            || self.min_bet <= 0.0
+            || self.max_wallet_pct <= 0.0
+            || self.max_wallet_pct > 1.0
+            || self.max_stake_abs <= 0.0
+            || self.kelly_cap < 0.0
+            || self.kelly_cap > 1.0
+            || self.min_fill <= 0.0
+            || self.max_fill >= 1.0
+            || self.min_fill > self.max_fill
+            || self.min_bet > self.max_stake_abs
+            || self.min_edge < 0.0
+            || self.spread_fee < 0.0
+            || self.gas_fee < 0.0
+            || self.slippage_abs < 0.0
         {
-            return Err("wallet and stake limits are invalid".into());
-        }
-        if self.risk.spread_fee < 0.0 || self.risk.gas_fee < 0.0 || self.risk.slippage_abs < 0.0 {
-            return Err("fees and slippage cannot be negative".into());
-        }
-        if self.mode == Mode::Live && !enable_live {
-            return Err(
-                "live mode requires explicit enable-live and MONEY_PRINTER_ENABLE_LIVE=YES".into(),
-            );
+            return Err("wallet, stake, fill, edge, or fee limits are invalid".into());
         }
         Ok(())
     }
@@ -584,6 +617,7 @@ pub fn run_backtest(
     rows: &[Quote],
     risk: &RiskConfig,
 ) -> Result<BacktestMetrics, String> {
+    risk.validate()?;
     let mut wallet = risk.wallet;
     let mut peak = wallet;
     let mut max_dd: f64 = 0.0;
@@ -676,7 +710,14 @@ pub fn load_quotes_csv(path: impl AsRef<Path>, feature_count: usize) -> Result<V
             ));
         };
         let source_probability = if feature_start == 6 {
-            Some(parts[5].parse().map_err(|_| "bad source probability")?)
+            let value: f64 = parts[5].parse().map_err(|_| "bad source probability")?;
+            if !value.is_finite() || !(0.0..=1.0).contains(&value) {
+                return Err(format!(
+                    "source probability out of range at row {}",
+                    line_no + 2
+                ));
+            }
+            Some(value)
         } else {
             None
         };
@@ -687,11 +728,26 @@ pub fn load_quotes_csv(path: impl AsRef<Path>, feature_count: usize) -> Result<V
                     .map_err(|_| format!("bad feature at row {}", line_no + 2))
             })
             .collect::<Result<Vec<_>, _>>()?;
+        let win_start = parts[0].parse().map_err(|_| "bad timestamp")?;
+        let outcome: u8 = parts[1].parse().map_err(|_| "bad outcome")?;
+        let up_price: f64 = parts[2].parse().map_err(|_| "bad up price")?;
+        let down_price: f64 = parts[3].parse().map_err(|_| "bad down price")?;
+        if outcome > 1
+            || !up_price.is_finite()
+            || !down_price.is_finite()
+            || !(0.0..1.0).contains(&up_price)
+            || !(0.0..1.0).contains(&down_price)
+        {
+            return Err(format!("invalid outcome or price at row {}", line_no + 2));
+        }
+        if features.iter().any(|value| !value.is_finite()) {
+            return Err(format!("non-finite feature at row {}", line_no + 2));
+        }
         rows.push(Quote {
-            win_start: parts[0].parse().map_err(|_| "bad timestamp")?,
-            outcome_up: Some(parts[1].parse::<u8>().map_err(|_| "bad outcome")? == 1),
-            up_price: parts[2].parse().map_err(|_| "bad up price")?,
-            down_price: parts[3].parse().map_err(|_| "bad down price")?,
+            win_start,
+            outcome_up: Some(outcome == 1),
+            up_price,
+            down_price,
             features,
             source_probability,
         });
@@ -716,13 +772,13 @@ mod tests {
         assert!(AppConfig::default().validate(false).is_ok());
     }
     #[test]
-    fn live_requires_explicit_guard() {
+    fn live_is_disabled_even_with_an_explicit_guard() {
         let c = AppConfig {
             mode: Mode::Live,
             ..AppConfig::default()
         };
         assert!(c.validate(false).is_err());
-        assert!(c.validate(true).is_ok());
+        assert!(c.validate(true).is_err());
     }
     #[test]
     fn fee_default_is_one_percent_gas() {

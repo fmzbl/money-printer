@@ -4,7 +4,7 @@ An offline-safe Rust trading engine and local administration surface around the 
 
 ## Safety boundary
 
-The default mode is `dry-run`. `shadow` is also non-ordering. This repository contains no exchange client and the Rust server reports `live_enabled:false`; there is no path that sends an order. The `Live` enum exists only as a guarded configuration state for future integration and requires an explicit application-level authorization. Wallet and stake values are accounting assumptions, not a verified wallet balance.
+The default mode is `dry-run`. `shadow` is also non-ordering. This repository contains no exchange client and the Rust server reports `live_enabled:false`; there is no path that sends an order. `Live` is rejected even when an explicit enable flag is supplied: live trading is disabled in this build. Wallet and stake values are accounting assumptions, not a verified wallet balance.
 
 The panel controls pause/resume, dry-run and shadow state and records audit events. Positions, orders and exchange balances are intentionally shown as disconnected until a separately reviewed connector exists.
 
@@ -35,6 +35,8 @@ The reproducible OOS snapshot has 21,058 rows from 2026-04-04 through 2026-09-20
 
 Observed replay: 8,913 bets, 6,174 wins, 69.269606% win rate, `$72,685.031715` net PnL, `$2,156.346820` fees, 16.703295% maximum drawdown, and `$72,785.031715` final accounting wallet. These are historical/offline backtest results, not a profitability guarantee.
 
+Every backtest and server start reconciles `state/runtime.json` against SHA-256 hashes of the model and data. The run writes an in-flight job before computation and publishes completion atomically; an interrupted job is marked and requeued on the next start. A deterministic job ID makes a completed replay idempotent, and `state/runtime.json.lock` prevents concurrent writers. `/health` is HTTP 200 only when the state, both input hashes, and a completed backtest are present; otherwise it returns 503 with the missing evidence. Control changes are persisted with timestamped audit events rather than recreated with a new timestamp on every read.
+
 ## Build and test
 
 From this directory:
@@ -43,7 +45,7 @@ From this directory:
 cargo test --workspace
 cargo build --release
 cargo run -p money-printer-bot -- config
-cargo run -p money-printer-bot -- backtest --model models/model_v3.json --data backtests/v3_oos.csv
+cargo run -p money-printer-bot -- backtest --model models/model_v3.json --data backtests/v3_oos.csv --state state/runtime.json
 npm --prefix panel test
 ```
 
@@ -57,7 +59,8 @@ Terminal 1:
 cargo run -p money-printer-server -- \
   --bind 127.0.0.1:8080 \
   --model models/model_v3.json \
-  --data backtests/v3_oos.csv
+  --data backtests/v3_oos.csv \
+  --state state/runtime.json
 ```
 
 Terminal 2:
@@ -66,11 +69,11 @@ Terminal 2:
 npm --prefix panel start
 ```
 
-Open `http://127.0.0.1:4173`. The server endpoints are `/health`, `/api/status`, `/api/config`, `/api/backtest`, `/api/audit`, and POST controls under `/api/control/`.
+Open `http://127.0.0.1:4173`. The server endpoints are `/health`, `/api/status`, `/api/config`, `/api/backtest`, `/api/audit`, and POST controls under `/api/control/`. The health response includes exact model/data hashes and the deterministic job ID. State is disposable operational evidence and is ignored by Git.
 
 ## Economic improvement loop
 
-Run `python3 tools/economic_loop.py --candidate path/to/predictions.parquet --baseline path/to/current.parquet` with the pm-lab virtual environment or equivalent pandas/pyarrow installation. It applies the same fee, slippage, wallet and Kelly rules and emits a comparison report. It never replaces an artifact. Promotion is recommended only when the candidate improves net PnL while not increasing drawdown, and parity/provenance must still be reviewed manually.
+Run `python3 tools/economic_loop.py --candidate path/to/predictions.parquet --baseline path/to/current.parquet` with the pm-lab virtual environment or equivalent pandas/pyarrow installation. It validates required columns, finite values, prices, outcomes, unique timestamps and common validation windows; records exact input hashes; and atomically emits a deterministic comparison report. It never replaces an artifact. Promotion is recommended only when the candidate improves net PnL while not increasing drawdown, and parity/provenance must still be reviewed manually.
 
 ```bash
 python3 tools/economic_loop.py \

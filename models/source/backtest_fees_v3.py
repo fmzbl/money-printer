@@ -21,7 +21,7 @@ MAX_BET_PCT = 0.02
 MAX_STAKE_ABS = 20.0
 
 SPREAD = 0.0025
-GAS = 0.10   # 1% gas
+GAS = 0.01   # 1% gas
 SLIP = 0.02
 
 
@@ -66,12 +66,11 @@ def run(df, min_edge=0.20, kelly_cap=0.10, min_fill=0.18, max_fill=0.75,
 
         f = kelly_frac(prob, fill) * kelly_cap
         stake = max(MIN_BET, min(bal * MAX_BET_PCT, bal * f, MAX_STAKE_ABS))
-        if stake > bal:
-            stake = bal
+        stake = min(stake, bal)
         if stake < MIN_BET:
             continue
         fees = stake * (SPREAD + GAS)
-        pnl = (stake / fill) - fees if won else -stake - fees
+        pnl = (stake / fill) - stake - fees if won else -stake - fees
         bal += pnl
         peak = max(peak, bal)
         dd = (peak - bal) / peak if peak > 0 else 0.0

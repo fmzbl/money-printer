@@ -1,8 +1,10 @@
-use money_printer::{load_quotes_csv, run_backtest, AppConfig, Model, RiskConfig};
+use money_printer::{
+    load_quotes_csv, run_backtest, AppConfig, Model, RiskConfig, RuntimeLock, RuntimeState,
+};
 use std::env;
 
 fn usage() {
-    println!("money-printer\n  backtest --model models/model_v3.json --data backtests/v3_oos.csv\n  score --model models/model_v3.json --features comma-separated-58-values\n  config\n\nLive trading is not implemented or enabled by default.");
+    println!("money-printer\n  backtest --model models/model_v3.json --data backtests/v3_oos.csv --state state/runtime.json\n  score --model models/model_v3.json --features comma-separated-58-values\n  config\n\nLive trading is permanently disabled.");
 }
 
 fn arg(args: &[String], name: &str, default: &str) -> String {
@@ -31,12 +33,27 @@ fn main() -> Result<(), String> {
             println!("{{\"raw\":{raw:.12},\"proba_up_cal\":{cal:.12}}}");
         }
         Some("backtest") => {
-            let model = Model::load(arg(&args, "--model", "models/model_v3.json"))?;
-            let rows = load_quotes_csv(
-                arg(&args, "--data", "backtests/v3_oos.csv"),
-                model.features().len(),
+            let model_path = arg(&args, "--model", "models/model_v3.json");
+            let data_path = arg(&args, "--data", "backtests/v3_oos.csv");
+            let state_path = arg(&args, "--state", "state/runtime.json");
+            let _lock = RuntimeLock::acquire(state_path.as_ref())?;
+            let model = Model::load(&model_path)?;
+            let rows = load_quotes_csv(&data_path, model.features().len())?;
+            let risk = RiskConfig::default();
+            let mut state = RuntimeState::reconcile(
+                state_path.as_ref(),
+                model_path.as_ref(),
+                data_path.as_ref(),
             )?;
-            let metrics = run_backtest(&model, &rows, &RiskConfig::default())?;
+            let job = state.job_id(&risk);
+            let metrics = if state.reusable(&job) {
+                state.metrics.clone().ok_or("ready state has no metrics")?
+            } else {
+                state.begin(state_path.as_ref(), &job)?;
+                let metrics = run_backtest(&model, &rows, &risk)?;
+                state.complete(state_path.as_ref(), &job, metrics.clone())?;
+                metrics
+            };
             println!("{}", metrics.json());
         }
         _ => usage(),

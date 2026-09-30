@@ -1,5 +1,6 @@
 export type Backtest = { rows: number; bets: number; wins: number; win_rate_pct: number; net_pnl: number; fees: number; final_wallet: number; max_drawdown_pct: number };
-export type Status = { model_version: string; feature_count: number; mode: string; paused: boolean; live_enabled: boolean; backtest: Backtest };
+export type Health = { ok: boolean; phase: string; live_enabled: boolean; model_sha256: string; data_sha256: string; last_job: string | null; evidence: string };
+export type Status = { model_version: string; feature_count: number; mode: string; paused: boolean; live_enabled: boolean; health: Health; backtest: Backtest };
 
 export function formatMoney(value: number): string { return new Intl.NumberFormat("en-US", { style: "currency", currency: "USD", maximumFractionDigits: 2 }).format(value); }
 export function safetyLabel(status: Pick<Status, "mode" | "paused" | "live_enabled">): string {
@@ -29,10 +30,11 @@ export class AdminPanel {
 
   render(status: Status, config: Record<string, unknown>, audit: Array<{ at: number; event: string }>): void {
     const b = status.backtest;
+    const evidence = status.health.ok ? `evidence complete · model ${status.health.model_sha256} · data ${status.health.data_sha256}` : `evidence incomplete · ${status.health.evidence}`;
     this.root.innerHTML = `<main class="shell">
       <header><div><p class="eyebrow">MONEY-PRINTER / ADMIN</p><h1>Model operations</h1></div><span class="safety">${safetyLabel(status)}</span></header>
       <section class="grid">
-        <article><span>Model</span><strong>${status.model_version}</strong><small>${status.feature_count} verified features</small></article>
+        <article><span>Model</span><strong>${status.model_version}</strong><small>${status.feature_count} features · ${evidence}</small></article>
         <article><span>Wallet basis</span><strong>${formatMoney(Number(config.wallet ?? 100))}</strong><small>dry-run accounting only</small></article>
         <article><span>OOS win rate</span><strong>${b.win_rate_pct.toFixed(2)}%</strong><small>${b.bets.toLocaleString()} bets / ${b.rows.toLocaleString()} rows</small></article>
         <article><span>Net PnL</span><strong>${formatMoney(b.net_pnl)}</strong><small>${formatMoney(b.fees)} fees · ${b.max_drawdown_pct.toFixed(2)}% drawdown</small></article>

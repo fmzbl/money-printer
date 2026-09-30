@@ -1,14 +1,17 @@
-use money_printer::{load_quotes_csv, run_backtest, AppConfig, Mode, Model};
+use money_printer::{
+    load_quotes_csv, run_backtest, AppConfig, Mode, Model, RiskConfig, RuntimeLock, RuntimeState,
+};
 use std::env;
 use std::io::{Read, Write};
 use std::net::{TcpListener, TcpStream};
+use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
-use std::time::{SystemTime, UNIX_EPOCH};
 
 struct State {
     config: AppConfig,
     backtest: String,
-    audit: Vec<String>,
+    runtime: RuntimeState,
+    state_path: PathBuf,
 }
 
 fn arg(args: &[String], name: &str, default: &str) -> String {
@@ -16,12 +19,6 @@ fn arg(args: &[String], name: &str, default: &str) -> String {
         .find(|w| w[0] == name)
         .map(|w| w[1].clone())
         .unwrap_or_else(|| default.into())
-}
-fn now() -> u64 {
-    SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map(|d| d.as_secs())
-        .unwrap_or(0)
 }
 fn json_bool(value: bool) -> &'static str {
     if value {
@@ -45,17 +42,74 @@ fn handle(mut stream: TcpStream, shared: &Arc<Mutex<State>>) {
     let mut bits = line.split_whitespace();
     let method = bits.next().unwrap_or("");
     let path = bits.next().unwrap_or("");
-    let mut state = shared.lock().unwrap();
+    let mut state = shared
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
     let body = match (method, path) {
-        ("GET", "/health") => Ok("{\"ok\":true,\"live_enabled\":false}".to_string()),
-        ("GET", "/api/status") => Ok(format!("{{\"model_version\":\"v3\",\"feature_count\":58,\"mode\":\"{}\",\"paused\":{},\"live_enabled\":false,\"backtest\":{}}}", state.config.mode.as_str(), json_bool(state.config.paused), state.backtest)),
+        ("GET", "/health") => {
+            let health = state.runtime.health_json();
+            if state.runtime.healthy() {
+                Ok(health)
+            } else {
+                Err(("503 Service Unavailable", health))
+            }
+        }
+        ("GET", "/api/status") => Ok(format!("{{\"model_version\":\"v3\",\"feature_count\":58,\"mode\":\"{}\",\"paused\":{},\"live_enabled\":false,\"health\":{},\"backtest\":{}}}", state.config.mode.as_str(), json_bool(state.config.paused), state.runtime.health_json(), state.backtest)),
         ("GET", "/api/config") => Ok(format!("{{\"mode\":\"{}\",\"wallet\":{:.6},\"min_bet\":{:.6},\"max_wallet_pct\":{:.6},\"max_stake_abs\":{:.6},\"spread_fee\":{:.6},\"gas_fee\":{:.6},\"slippage_abs\":{:.6},\"live_enabled\":false}}", state.config.mode.as_str(), state.config.risk.wallet, state.config.risk.min_bet, state.config.risk.max_wallet_pct, state.config.risk.max_stake_abs, state.config.risk.spread_fee, state.config.risk.gas_fee, state.config.risk.slippage_abs)),
         ("GET", "/api/backtest") => Ok(state.backtest.clone()),
-        ("GET", "/api/audit") => Ok(format!("[{}]", state.audit.iter().map(|x| format!("{{\"at\":{},\"event\":\"{}\"}}", now(), x)).collect::<Vec<_>>().join(","))),
-        ("POST", "/api/control/pause") => { state.config.paused = true; state.audit.push("paused".into()); Ok("{\"ok\":true,\"paused\":true}".into()) }
-        ("POST", "/api/control/resume") => { state.config.paused = false; state.audit.push("resumed".into()); Ok("{\"ok\":true,\"paused\":false}".into()) }
-        ("POST", "/api/control/dry-run") => { state.config.mode = Mode::DryRun; state.audit.push("mode=dry-run".into()); Ok("{\"ok\":true,\"mode\":\"dry-run\"}".into()) }
-        ("POST", "/api/control/shadow") => { state.config.mode = Mode::Shadow; state.audit.push("mode=shadow".into()); Ok("{\"ok\":true,\"mode\":\"shadow\"}".into()) }
+        ("GET", "/api/audit") => Ok(state.runtime.audit_json()),
+        ("POST", "/api/control/pause") => {
+            let state_path = state.state_path.clone();
+            match state.runtime.set_paused(&state_path, true) {
+                Ok(()) => {
+                    state.config.paused = true;
+                    Ok("{\"ok\":true,\"paused\":true}".into())
+                }
+                Err(error) => Err((
+                    "500 Internal Server Error",
+                    format!("{{\"error\":{error:?}}}"),
+                )),
+            }
+        }
+        ("POST", "/api/control/resume") => {
+            let state_path = state.state_path.clone();
+            match state.runtime.set_paused(&state_path, false) {
+                Ok(()) => {
+                    state.config.paused = false;
+                    Ok("{\"ok\":true,\"paused\":false}".into())
+                }
+                Err(error) => Err((
+                    "500 Internal Server Error",
+                    format!("{{\"error\":{error:?}}}"),
+                )),
+            }
+        }
+        ("POST", "/api/control/dry-run") => {
+            let state_path = state.state_path.clone();
+            match state.runtime.set_mode(&state_path, "dry-run") {
+                Ok(()) => {
+                    state.config.mode = Mode::DryRun;
+                    Ok("{\"ok\":true,\"mode\":\"dry-run\"}".into())
+                }
+                Err(error) => Err((
+                    "500 Internal Server Error",
+                    format!("{{\"error\":{error:?}}}"),
+                )),
+            }
+        }
+        ("POST", "/api/control/shadow") => {
+            let state_path = state.state_path.clone();
+            match state.runtime.set_mode(&state_path, "shadow") {
+                Ok(()) => {
+                    state.config.mode = Mode::Shadow;
+                    Ok("{\"ok\":true,\"mode\":\"shadow\"}".into())
+                }
+                Err(error) => Err((
+                    "500 Internal Server Error",
+                    format!("{{\"error\":{error:?}}}"),
+                )),
+            }
+        }
         _ => Err(("404 Not Found", "{\"error\":\"not found\"}".into())),
     };
     match body {
@@ -67,19 +121,46 @@ fn handle(mut stream: TcpStream, shared: &Arc<Mutex<State>>) {
 fn main() -> Result<(), String> {
     let args: Vec<String> = env::args().collect();
     if args.iter().any(|x| x == "--help") {
-        println!("money-printer-server --bind 127.0.0.1:8080 --model models/model_v3.json --data backtests/v3_oos.csv");
+        println!("money-printer-server --bind 127.0.0.1:8080 --model models/model_v3.json --data backtests/v3_oos.csv --state state/runtime.json");
         return Ok(());
     }
     let model_path = arg(&args, "--model", "models/model_v3.json");
     let data_path = arg(&args, "--data", "backtests/v3_oos.csv");
     let bind = arg(&args, "--bind", "127.0.0.1:8080");
+    let state_path = PathBuf::from(arg(&args, "--state", "state/runtime.json"));
+    let _lock = RuntimeLock::acquire(&state_path)?;
     let model = Model::load(&model_path)?;
     let rows = load_quotes_csv(&data_path, model.features().len())?;
-    let metrics = run_backtest(&model, &rows, &AppConfig::default().risk)?;
+    let risk = RiskConfig::default();
+    let mut runtime =
+        RuntimeState::reconcile(&state_path, model_path.as_ref(), data_path.as_ref())?;
+    let job = runtime.job_id(&risk);
+    let metrics = if runtime.reusable(&job) {
+        runtime
+            .metrics
+            .clone()
+            .ok_or("ready state has no metrics")?
+    } else {
+        runtime.begin(&state_path, &job)?;
+        let metrics = run_backtest(&model, &rows, &risk)?;
+        runtime.complete(&state_path, &job, metrics.clone())?;
+        metrics
+    };
+    let config = AppConfig {
+        mode: if runtime.mode == "shadow" {
+            Mode::Shadow
+        } else {
+            Mode::DryRun
+        },
+        paused: runtime.paused,
+        ..AppConfig::default()
+    };
+    config.validate(false)?;
     let state = Arc::new(Mutex::new(State {
-        config: AppConfig::default(),
+        config,
         backtest: metrics.json(),
-        audit: vec![format!("started model=v3 rows={}", rows.len())],
+        runtime,
+        state_path,
     }));
     let listener = TcpListener::bind(&bind).map_err(|e| format!("bind {bind}: {e}"))?;
     println!("listening on http://{bind} (dry-run; live disabled)");

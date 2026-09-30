@@ -10,7 +10,7 @@ Verified on 2026-09-30 from `/home/facu/code/pm-lab`.
 | `models/model_v3.json` | `16b767a21281edef494124c7fe31c47d7a667cfb9939ccf45b796e61282a25fa` | deterministic LightGBM/isotonic export consumed by Rust |
 | `backtests/v3_oos.csv` | `9d70e965ace51499c2c9a8d1e9739b53112c52324a0800919507a00785c4692b` | 21,058-row replay fixture with stored OOS calibrated probability |
 
-Copied source hashes: `features_v3.py` `956fc30c13d82211e46f4389fb73706a444602f895a52ef5e15edab66ad0f70d`; `train_v3.py` `69a570ddd61922d5d7d9faa6dbd7a79b97b533d9623cc24bc13964aa55792ce5`; `backtest_fees_v3.py` `0ca5fd0d210a8d85f1e8b1cbbd58f4940af804d4c766fba851d343a1bd832ed5`.
+Copied source hashes: `features_v3.py` `956fc30c13d82211e46f4389fb73706a444602f895a52ef5e15edab66ad0f70d`; `train_v3.py` `69a570ddd61922d5d7d9faa6dbd7a79b97b533d9623cc24bc13964aa55792ce5`; corrected `backtest_fees_v3.py` `baa972bac7ec7f2cc67d4239f693eb58e6b0b633a4f29065a1bad19170797e14`.
 
 The model payload was inspected with Python 3.13.5, LightGBM/sklearn installed in `/home/facu/code/pm-lab/.venv`, and contains keys `model`, `iso`, `features`, and `fold_stats`. The LightGBM booster reports objective `binary sigmoid:1`, 58 features and 224 trees; the calibrator has 60 thresholds. Rust parity passes against source-generated vectors.
 
