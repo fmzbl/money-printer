@@ -1,0 +1,23 @@
+{
+  "assumptions": {
+    "start_wallet": 100.0,
+    "spread_fee": 0.0025,
+    "gas_fee": 0.01,
+    "slippage_abs": 0.02,
+    "max_wallet_pct": 0.02,
+    "max_stake": 20.0,
+    "kelly_cap": 0.1
+  },
+  "candidate": {
+    "rows": 21058,
+    "bets": 8913,
+    "wins": 6174,
+    "win_rate_pct": 69.26960619320094,
+    "net_pnl": 72685.0317145279,
+    "fees": 2156.3468196908434,
+    "final_wallet": 72785.0317145279,
+    "max_drawdown_pct": 16.703295022560052
+  },
+  "promote": false,
+  "promotion_reason": "no baseline supplied; evidence report only"
+}

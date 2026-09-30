@@ -1,0 +1,9 @@
+{
+  "name": "money-printer-admin",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "test": "node --experimental-strip-types test/app.test.ts",
+    "start": "python3 -m http.server 4173 --directory public"
+  }
+}

@@ -1,0 +1,12 @@
+# Documentation-only example. The executable uses these same safe defaults.
+mode = "dry-run"
+wallet = 100.0
+min_bet = 1.0
+max_wallet_pct = 0.02
+max_stake_abs = 20.0
+kelly_cap = 0.10
+min_edge = 0.15
+spread_fee = 0.0025
+gas_fee = 0.01
+slippage_abs = 0.02
+live_enabled = false
