@@ -1,0 +1,26 @@
+Archive operation: non-destructive copy into /home/facu/code/money-machine
+Resolved source 1: /home/facu/code/pm-lab
+Resolved source 2: /home/facu/code/kaos/kaos-universe
+Resolution: source 2 is the active universe crate inside the running Kaos checkout at /home/facu/code/kaos; the checkout is on branch main.
+
+Source inventory captured before copying and rechecked afterward:
+- pm-lab: 11,948 child entries; 10,755 regular files; 1,186 directories; 8 symlinks; 519,846,541 regular-file bytes.
+- kaos-universe: 59 child entries; 54 regular files; 6 directories; 0 symlinks; 1,207,015 regular-file bytes.
+- Source file metadata inventories and SHA-256 inventories were identical before and after the copy.
+
+Active Kaos checkout:
+- root: /home/facu/code/kaos
+- HEAD: f157b0bb5251948ad30a48a90fed0b6ed2fdd240
+- branch: main
+- origin: git@github.com:fmzbl/kaos.git
+- status entries at inspection: 130; the universe portion had 21 modified tracked files and 9 untracked files.
+- no source lock files and no open handles were observed under kaos-universe at the copy check.
+
+Git and safety boundaries:
+- pm-lab is not a Git repository.
+- The source Kaos .git directory was not copied; its commit, branch, remote, status, and applicable root .gitignore are recorded here instead. The applicable root .gitignore is preserved at provenance/kaos-root.gitignore.
+- /home/facu/.kaos runtime/control data was not copied.
+- /home/facu/code/kaos/.kaos checkout-local control data was not copied.
+- Source files were copied, never moved, deleted, or overwritten. Symlinks were preserved without dereferencing; external media links remain external links.
+- No credential-bearing path was found. The only path-scan matches were a vendored CA certificate and a test header inside the copied virtual environment; no private key, token, wallet, password, .env, or credential file was found.
+- Live trading was not started or configured by this operation.

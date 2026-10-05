@@ -1,0 +1,26 @@
+# Credentials and private material must never enter this repository.
+.env
+.env.*
+**/.env
+**/.env.*
+**/*secret*
+**/*credential*
+**/*token*
+**/*api[-_]key*
+**/*private[-_]key*
+**/*.pem
+**/*.key
+**/*.p12
+**/*.pfx
+
+# Local environments, caches, and generated build output remain available in
+# the working archive but are not versioned.
+pm-lab/.venv/
+pm-lab/**/__pycache__/
+pm-lab/**/*.py[cod]
+kaos-universe/target/
+kaos-universe/**/__pycache__/
+kaos-universe/**/*.py[cod]
+
+# Kaos control data is outside this archive and remains excluded if created.
+.kaos/

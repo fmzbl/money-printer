@@ -1,0 +1,15 @@
+/target
+realbench_*.jsonl
+.env
+.env.*
+.claude/
+*.pdf
+__pycache__/
+*.py[cod]
+# Cargo's local state (registry caches, credentials) stays out — but the fetch
+# configuration is part of the build and every clone needs it, or the private
+# rebis dependency cannot be fetched at all. `/*` rather than `/`: git does not
+# descend into an ignored directory, so a negation under one never matches.
+/.cargo/*
+!/.cargo/config.toml
+.DS_Store
