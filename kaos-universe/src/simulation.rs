@@ -666,11 +666,13 @@ mod tests {
         let store = root.join("store");
         let god = store.join("a1b2");
         std::fs::create_dir_all(&god).unwrap();
+        // Running turns carry a live pid, as a host records them.
+        let pid = std::process::id();
         std::fs::write(
             god.join("workspace.json"),
             json!({"version":1,"cwd":"/tmp","agents":[
-                {"id":0,"name":"Ledger","role":"manager","manager":null,"status":"running","task":"","queue":[]},
-                {"id":1,"name":"Maker","role":"worker","manager":0,"status":"running","task":"build","queue":[]},
+                {"id":0,"name":"Ledger","role":"manager","manager":null,"status":"running","runtime_pid":pid,"task":"","queue":[]},
+                {"id":1,"name":"Maker","role":"worker","manager":0,"status":"running","runtime_pid":pid,"task":"build","queue":[]},
                 {"id":2,"name":"Critic","role":"worker","manager":0,"status":"idle","task":"break","queue":[],
                  "vigil":{"every":900,"charge":"watch","last":0}}],
                 "network":{"links":[[1,2]]}}).to_string(),

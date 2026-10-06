@@ -359,8 +359,8 @@ fn a_council_of_real_angels_speaks_with_their_own_minds() {
                       (incarnate "Maker" "worker" "" "m:maker" "Build it.")
                       (incarnate "Critic" "worker" "" "m:critic" "Break it.")
                       (% (convene "Should we ship?" "Seer" "Maker" "Critic")
-                         (proclaim "Ship it.")
-                         (proclaim "Hold the release.")))"#;
+                         (reveal "Ship it.")
+                         (reveal "Hold the release.")))"#;
     let enacted = world
         .enact(&registry, &home, "a1b2", mystery, Rc::new(ByModel), 8)
         .unwrap();

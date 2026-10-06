@@ -12,7 +12,7 @@
 //!
 //! `subject verb object` is the whole schema. Everything the Universe does
 //! writes one — a rite applied, a being invoked, a law decreed, a vigil that
-//! saw something — and so does anyone who types `kaos universe remember`.
+//! saw something — and so does anyone who types `kaos pleroma remember`.
 //!
 //! ## Why a flat log is the right shape for an emergent system
 //!
@@ -525,7 +525,7 @@ pub fn digest(memory: &Memory, facts: &[Fact], universe: &Universe) -> String {
 
 /// The universe memory behind the facts a reader was already shown, as a
 /// memdex index: one line per distinct fact, a recurring one with its count,
-/// each a key `recall` (or `kaos universe recall`) answers whole. Only the
+/// each a key `recall` (or `kaos pleroma recall`) answers whole. Only the
 /// facts that arrived since the last index are hashed.
 #[must_use]
 pub fn index(universe: &Universe, facts: &[Fact], shown: &[&Fact]) -> String {

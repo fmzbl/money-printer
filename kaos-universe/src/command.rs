@@ -1,11 +1,11 @@
 //! The terminal Universe: one implementation, two front doors.
 //!
-//! `kaos universe …` in a shell and `/universe …` in the terminal app call
+//! `kaos pleroma …` in a shell and `/pleroma …` in the terminal app call
 //! [`run`] with the same words and get the same text back. The only difference
 //! is [`Ink`]: a shell that owns a terminal gets colour, a pane that renders
 //! its own styling does not.
 //!
-//! The output is laid out rather than printed. A person reading `kaos universe`
+//! The output is laid out rather than printed. A person reading `kaos pleroma`
 //! should see the shape of the multiverse — which universes exist, which is
 //! active, what is bonded to what, which Gods are awake, what the memory says
 //! is happening — in one screen, and should never have to run a second command
@@ -83,12 +83,11 @@ fn shorten(text: &str, width: usize) -> String {
     }
 }
 
-/// What `kaos universe --help` and `/universe help` print.
+/// What `kaos pleroma --help` and `/pleroma help` print.
 #[must_use]
 pub fn usage() -> String {
     "The Pleroma: Aeons (universes) holding Archons (Gods) and their Powers and\n\
      Angels (agents); Fate (law), gnosis (memory), syzygies (bonds), Sophia (hints).\n\
-     `kaos pleroma` and `kaos universe` are the same command.\n\
      \n\
      kaos pleroma                      the map: Aeons, Archons, Fate, gnosis\n\
      kaos pleroma aeons                every Aeon and its syzygies\n\
@@ -180,6 +179,8 @@ struct Options {
     /// this because Apply means the consented workspace changes must land even
     /// when no God tab is open and the sequencer is off.
     headless: bool,
+    /// Who a `send` is from: `Archon/Angel` for a being, else the person.
+    from: Option<String>,
 }
 
 impl Options {
@@ -198,12 +199,13 @@ impl Options {
             foreground: false,
             parallel: false,
             headless: false,
+            from: None,
         };
         let mut args = args.iter();
         while let Some(word) = args.next() {
             match word.as_str() {
                 "--in" | "--universe" => options.universe = args.next().cloned(),
-                "--mv" | "--multiverse" => options.multiverse = args.next().cloned(),
+                "--mv" => options.multiverse = args.next().cloned(),
                 "--god" => options.god = args.next().cloned(),
                 "--yes" | "-y" => options.yes = true,
                 "--force" | "-f" => options.force = true,
@@ -214,6 +216,7 @@ impl Options {
                 "--foreground" | "--fg" => options.foreground = true,
                 "--parallel" | "--all-at-once" => options.parallel = true,
                 "--headless" => options.headless = true,
+                "--from" => options.from = args.next().cloned(),
                 // Read by `run` before anything else; see `enter_root`.
                 "--root" => {
                     args.next();
@@ -238,7 +241,7 @@ impl Options {
 ///
 /// `--root DIR` names a project outright (`--root home` the machine's own).
 /// Otherwise the root is discovered from the working directory. Either way the
-/// answer is exported as `KAOS_MULTIVERSE`, because a command here starts
+/// answer is exported as `KAOS_PLEROMA`, because a command here starts
 /// children — a background host, Abraxas's scheduler, a God's worker — that
 /// may run somewhere else and must still land in the same world.
 fn enter_root(args: &[String]) {
@@ -291,6 +294,26 @@ pub fn run(args: &[String], ink: Ink) -> Result<String, String> {
     ) {
         return host_command(&options, ink);
     }
+    // A message crosses every Pleroma, so it is resolved before one is chosen.
+    if verb_of(&options) == "send" {
+        let target = options.word(1);
+        let text = options.rest(2);
+        let asks_help = |word: &str| matches!(word.trim(), "--help" | "-h" | "help");
+        if target.is_empty()
+            || text.trim().is_empty()
+            || asks_help(&target)
+            || asks_help(&text)
+            || text.split_whitespace().any(|word| word == "--help")
+        {
+            return Err(
+                "usage: kaos pleroma send ARCHON[/ANGEL] MESSAGE [--from ARCHON/ANGEL]".into(),
+            );
+        }
+        let from = options.from.clone().unwrap_or_else(|| "the person".into());
+        return crate::mail::send(&target, &text, &from).map(|receipt| {
+            format!("{} {receipt}", ink.title("✉"))
+        });
+    }
     let mut catalog = Catalog::open()?;
     if matches!(
         verb_of(&options).as_str(),
@@ -315,7 +338,7 @@ pub fn run(args: &[String], ink: Ink) -> Result<String, String> {
         "new" | "create" | "aeon" => {
             let name = options.rest(1);
             if name.trim().is_empty() {
-                return Err("usage: kaos universe new NAME".into());
+                return Err("usage: kaos pleroma new NAME".into());
             }
             let made = registry.create(&name, &name)?;
             if options.activate {
@@ -329,7 +352,7 @@ pub fn run(args: &[String], ink: Ink) -> Result<String, String> {
                 ink.strong(&made.id),
                 if options.activate { " and active" } else { "" },
                 ink.faint(&format!(
-                    "  kaos universe use {}   ·   kaos universe genesis set FILE   ·   kaos abraxas \"...\"",
+                    "  kaos pleroma use {}   ·   kaos pleroma genesis set FILE   ·   kaos abraxas \"...\"",
                     made.id
                 ))
             ))
@@ -348,7 +371,7 @@ pub fn run(args: &[String], ink: Ink) -> Result<String, String> {
             let source = registry.resolve(&options.word(1))?;
             let name = options.rest(2);
             if name.trim().is_empty() {
-                return Err("usage: kaos universe fork FROM NAME".into());
+                return Err("usage: kaos pleroma fork FROM NAME".into());
             }
             let forked = registry.fork(&source, &name)?;
             Ok(format!(
@@ -471,7 +494,7 @@ pub fn run(args: &[String], ink: Ink) -> Result<String, String> {
                 .ok_or_else(|| format!("{} has no being called {:?}", god.name, options.rest(3)))?;
             if being.id == 0 {
                 return Err(
-                    "a God is unmade, not erased: kaos universe god rm NAME --force".into(),
+                    "a God is unmade, not erased: kaos pleroma god rm NAME --force".into(),
                 );
             }
             if !options.force {
@@ -492,7 +515,7 @@ pub fn run(args: &[String], ink: Ink) -> Result<String, String> {
             let (god, being, model) = match words.len() {
                 2 => (words[0].clone(), "0".to_string(), words[1].clone()),
                 n if n >= 3 => (words[0].clone(), words[1].clone(), words[n - 1].clone()),
-                _ => return Err("usage: kaos universe model GOD [BEING] MODEL".into()),
+                _ => return Err("usage: kaos pleroma model GOD [BEING] MODEL".into()),
             };
             let found = cosmos.god(&god, &universe)?;
             let being = if being == "0" {
@@ -551,7 +574,7 @@ pub fn run(args: &[String], ink: Ink) -> Result<String, String> {
             let name = options.word(1);
             let text = options.rest(2);
             if name.is_empty() || text.trim().is_empty() {
-                return Err("usage: kaos universe decree NAME TEXT".into());
+                return Err("usage: kaos pleroma decree NAME TEXT".into());
             }
             law::decree(&universe, &Law::new(&name, &text, &universe.id))?;
             Chronicle::open(&universe)
@@ -601,7 +624,7 @@ pub fn run(args: &[String], ink: Ink) -> Result<String, String> {
                     god: String::new(),
                 }
             } else {
-                let usage = "usage: kaos universe hints SHOTS EVERY [MODEL]   ·   hints off";
+                let usage = "usage: kaos pleroma hints SHOTS EVERY [MODEL]   ·   hints off";
                 let shots = first.parse().map_err(|_| usage.to_string())?;
                 let every = match options.word(2) {
                     every if every.is_empty() => 20,
@@ -638,7 +661,7 @@ pub fn run(args: &[String], ink: Ink) -> Result<String, String> {
         "remember" => {
             let (subject, verb, object) = (options.word(1), options.word(2), options.word(3));
             if subject.is_empty() || verb.is_empty() {
-                return Err("usage: kaos universe remember SUBJECT VERB [OBJECT] [TEXT]".into());
+                return Err("usage: kaos pleroma remember SUBJECT VERB [OBJECT] [TEXT]".into());
             }
             let fact =
                 Fact::new(&universe.id, &subject, &verb, &object, &options.rest(4)).weighing(5);
@@ -676,13 +699,13 @@ pub fn run(args: &[String], ink: Ink) -> Result<String, String> {
         "export" | "materialise" => {
             let dest = options.word(1);
             if dest.trim().is_empty() {
-                return Err("usage: kaos universe export DEST [--mv NAME]".into());
+                return Err("usage: kaos pleroma export DEST [--mv NAME]".into());
             }
             let project = std::path::PathBuf::from(&dest);
             let source =
                 crate::migration::export(&catalog, crate::migration::Source::Here, &project)?;
             Ok(format!(
-                "{} {} ({}) materialised into {}\n  the program is {}/{}\n  cast it anywhere with `kaos universe import {}` and the world it names is built",
+                "{} {} ({}) materialised into {}\n  the program is {}/{}\n  cast it anywhere with `kaos pleroma import {}` and the world it names is built",
                 ink.title("⇄"),
                 ink.strong(&source.name),
                 source.id,
@@ -695,7 +718,7 @@ pub fn run(args: &[String], ink: Ink) -> Result<String, String> {
         "import" | "incarnate" => {
             let src = options.word(1);
             if src.trim().is_empty() {
-                return Err("usage: kaos universe import PROJECT".into());
+                return Err("usage: kaos pleroma import PROJECT".into());
             }
             let project = std::path::PathBuf::from(&src);
             let source = match &options.multiverse {
@@ -864,7 +887,7 @@ fn map(registry: &Registry, cosmos: &Cosmos, universe: &Universe, ink: Ink) -> S
         let _ = writeln!(
             out,
             "  {}",
-            ink.faint("  no Gods here yet — `kaos abraxas \"...\"` or `kaos universe cast ...`")
+            ink.faint("  no Gods here yet — `kaos abraxas \"...\"` or `kaos pleroma cast ...`")
         );
     }
     for god in gods.iter().take(8) {
@@ -928,7 +951,7 @@ fn map(registry: &Registry, cosmos: &Cosmos, universe: &Universe, ink: Ink) -> S
         out,
         "\n  {}\n",
         ink.faint(
-            "kaos universe gods · laws · memory · rituals   ·   kaos abraxas \"what you want\""
+            "kaos pleroma gods · laws · memory · rituals   ·   kaos abraxas \"what you want\""
         )
     );
     out
@@ -1030,7 +1053,7 @@ fn gods(registry: &Registry, cosmos: &Cosmos, universe: &Universe, ink: Ink) -> 
     let _ = write!(
         out,
         "\n  {}\n",
-        ink.faint("kaos universe show GOD        the God as Rebis\n  kaos universe show GOD/BEING  one being as Rebis")
+        ink.faint("kaos pleroma show GOD        the God as Rebis\n  kaos pleroma show GOD/BEING  one being as Rebis")
     );
     out
 }
@@ -1081,7 +1104,7 @@ fn laws(registry: &Registry, universe: &Universe, ink: Ink) -> String {
             "{} has no laws.\n{}",
             universe.name,
             ink.faint(
-                "  kaos universe decree NAME TEXT   ·   or cast (constitution) from multiverse/law"
+                "  kaos pleroma decree NAME TEXT   ·   or cast (constitution) from multiverse/law"
             )
         );
     }
@@ -1145,7 +1168,7 @@ fn rituals(universe: &Universe, ink: Ink) -> String {
         let _ = writeln!(
             out,
             "  {}",
-            ink.faint("  none yet — kaos universe ritual new NAME")
+            ink.faint("  none yet — kaos pleroma ritual new NAME")
         );
     }
     for (name, path) in written {
@@ -1163,7 +1186,7 @@ fn rituals(universe: &Universe, ink: Ink) -> String {
         out,
         "\n  {}\n",
         ink.faint(
-            "kaos universe plan NAME   see the rites   ·   kaos universe cast NAME   do them"
+            "kaos pleroma plan NAME   see the rites   ·   kaos pleroma cast NAME   do them"
         )
     );
     out
@@ -1184,14 +1207,14 @@ fn ritual_command(universe: &Universe, options: &Options, ink: Ink) -> Result<St
         "new" | "add" => {
             let name = options.rest(2);
             if name.trim().is_empty() {
-                return Err("usage: kaos universe ritual new NAME".into());
+                return Err("usage: kaos pleroma ritual new NAME".into());
             }
             let path = library::save(universe, &name, SCAFFOLD)?;
             Ok(format!(
                 "{} {}\n{}",
                 ink.title("✦"),
                 path.display(),
-                ink.faint("  edit it, then: kaos universe plan NAME")
+                ink.faint("  edit it, then: kaos pleroma plan NAME")
             ))
         }
         "show" | "read" | "cat" => library::read(universe, &options.rest(2)),
@@ -1323,7 +1346,7 @@ fn cast(
             ink.faint(if thinks {
                 "kaos pleroma enact … --yes   to cast what it decided"
             } else {
-                "kaos universe cast … --yes   to apply"
+                "kaos pleroma cast … --yes   to apply"
             })
         ));
     }
@@ -1371,7 +1394,7 @@ fn cast(
     Ok(out)
 }
 
-/// `kaos universe up [RITUAL]` — make the declared world so: plan the
+/// `kaos pleroma up [RITUAL]` — make the declared world so: plan the
 /// project's `rituals/main.rebis` (or the ritual named) and apply it with a
 /// host that founds Gods itself, so the world exists on disk without a window
 /// or a background host. Rites converge, so `up` twice changes only what
@@ -1539,7 +1562,7 @@ fn genesis_command(universe: &Universe, options: &Options, ink: Ink) -> Result<S
                 "{} has no genesis.\n{}",
                 universe.name,
                 ink.faint(
-                    "  kaos universe genesis seed        the recommended rules\n  kaos universe genesis set FILE    your own"
+                    "  kaos pleroma genesis seed        the recommended rules\n  kaos pleroma genesis set FILE    your own"
                 )
             ),
         }),
@@ -1556,7 +1579,7 @@ fn tick(
 ) -> Result<String, String> {
     let Some(source) = library::genesis(universe) else {
         return Err(format!(
-            "{} has no genesis; `kaos universe genesis seed` gives it one",
+            "{} has no genesis; `kaos pleroma genesis seed` gives it one",
             universe.name
         ));
     };
@@ -1597,14 +1620,14 @@ fn tick(
     Ok(out)
 }
 
-/// `kaos universe run` — leave something behind that keeps the Universe going.
+/// `kaos pleroma run` — leave something behind that keeps the Universe going.
 ///
 /// Three shapes, one host. `--once` does a single pass here and prints what it
 /// did, which is what a person runs when they want to see the thing work before
 /// trusting it with a process. `--foreground` *is* the host, in this terminal,
 /// and is what the detached child is started with. With neither, the command
 /// starts that child and returns: the host outlives the shell, `kaos ps` lists
-/// it, and `kaos universe stop` ends it.
+/// it, and `kaos pleroma stop` ends it.
 fn host_command(options: &Options, ink: Ink) -> Result<String, String> {
     match verb_of(options).as_str() {
         "hosts" => return Ok(hosts(ink)),
@@ -1656,7 +1679,7 @@ fn host_command(options: &Options, ink: Ink) -> Result<String, String> {
 
     if let Some(already) = host::conflicting(&scope) {
         return Err(format!(
-            "a background host ({}) is already tending {} — `kaos universe stop` ends it",
+            "a background host ({}) is already tending {} — `kaos pleroma stop` ends it",
             already.id,
             Scope::of(&already.argv).describe()
         ));
@@ -1683,7 +1706,7 @@ fn host_command(options: &Options, ink: Ink) -> Result<String, String> {
             "kaos processes log {}   what it has done",
             record.id
         )),
-        ink.faint("kaos universe stop            end it"),
+        ink.faint("kaos pleroma stop            end it"),
     ))
 }
 
@@ -1707,7 +1730,7 @@ fn hosts(ink: Ink) -> String {
     if records.is_empty() {
         return format!(
             "nothing is hosting the Universe.\n{}",
-            ink.faint("  kaos universe run   keeps it going with no window open")
+            ink.faint("  kaos pleroma run   keeps it going with no window open")
         );
     }
     let mut out = format!("\n  {}\n\n", ink.title("✦ HOSTS"));
@@ -1749,7 +1772,7 @@ fn memory(registry: &Registry, universe: &Universe, ink: Ink) -> String {
         return format!(
             "{} remembers nothing yet.\n{}",
             universe.name,
-            ink.faint("  kaos universe remember SUBJECT VERB OBJECT TEXT")
+            ink.faint("  kaos pleroma remember SUBJECT VERB OBJECT TEXT")
         );
     }
     let mut out = format!(
@@ -1831,7 +1854,7 @@ fn memory(registry: &Registry, universe: &Universe, ink: Ink) -> String {
         let _ = writeln!(
             out,
             "    {}",
-            ink.faint("kaos universe recall m:KEY   answers one whole")
+            ink.faint("kaos pleroma recall m:KEY   answers one whole")
         );
     }
     out
@@ -1883,7 +1906,7 @@ pub fn describe_rites(rites: &[Rite]) -> String {
         .join("\n")
 }
 
-/// `kaos universe multiverses` and `kaos universe multiverse …`.
+/// `kaos pleroma multiverses` and `kaos pleroma multiverse …`.
 fn multiverse_command(
     catalog: &mut Catalog,
     options: &Options,
@@ -1894,7 +1917,7 @@ fn multiverse_command(
         "new" | "create" => {
             let name = options.rest(2);
             if name.trim().is_empty() {
-                return Err("usage: kaos universe multiverse new NAME".into());
+                return Err("usage: kaos pleroma multiverse new NAME".into());
             }
             let made = catalog.create(&name)?;
             catalog.enter(&made)?;
@@ -1997,7 +2020,7 @@ fn multiverse_command(
                     calls: state["calls"].as_u64().unwrap_or(0),
                     ..kaos_core::tokens::Usage::default()
                 }),
-                ink.faint("  kaos universe   ·   kaos universe ls   ·   kaos abraxas \"...\"")
+                ink.faint("  kaos pleroma   ·   kaos pleroma ls   ·   kaos abraxas \"...\"")
             ))
         }
     }
@@ -2035,7 +2058,7 @@ fn multiverses(catalog: &Catalog, ink: Ink) -> String {
     let _ = write!(
         out,
         "\n  {}\n",
-        ink.faint("kaos universe multiverse NAME   open one   ·   kaos universe multiverse new NAME   make one")
+        ink.faint("kaos pleroma multiverse NAME   open one   ·   kaos pleroma multiverse new NAME   make one")
     );
     out
 }
@@ -2091,7 +2114,7 @@ mod tests {
             crate::place(&registry, "a1b2", &origin).unwrap();
 
             let mystery = project.join("apply-now.rebis");
-            std::fs::write(&mystery, "((charge \"0\" \"Apply this now.\"))").unwrap();
+            std::fs::write(&mystery, "((command \"0\" \"Apply this now.\"))").unwrap();
             let output = run(
                 &[
                     "cast".into(),

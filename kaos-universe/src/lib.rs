@@ -6,15 +6,15 @@
 //! happened.
 //!
 //! The point of this crate is that the Universe is not a screen. A ritual cast
-//! from a shell, from the terminal app's `/universe`, and from the visual God
+//! from a shell, from the terminal app's `/pleroma`, and from the visual God
 //! workspace is the same program, planned by the same planner, producing the
 //! same typed [`Rite`]s against the same files on disk. The window is one host
 //! among three.
 //!
 //! ## The layers
 //!
-//! - [`root`] — where a multiverse lives: the machine's home, or a project
-//!   repository that carries its own under `.multiverse/`.
+//! - [`root`] — where a Pleroma lives: the machine's home, or a project
+//!   repository that carries its own under `.pleroma/`.
 //! - [`multiverse`] — more than one of everything: a multiverse holds
 //!   universes, and two of them share nothing but Abraxas.
 //! - [`universes`] — the registry: many universes, their state, and the bonds
@@ -39,7 +39,7 @@
 //! - [`host`] — the Universe with nothing open: a background process that
 //!   drains the inboxes, founds the Gods a genesis asks for, and keeps every
 //!   universe of every multiverse running without a window.
-//! - [`command`] — the terminal surface, shared by `kaos universe` and `/universe`.
+//! - [`command`] — the terminal surface, shared by `kaos pleroma` and `/pleroma`.
 //!
 //! ## Where it lives
 //!
@@ -63,6 +63,7 @@ pub mod hints;
 pub mod host;
 pub mod incarnation;
 pub mod law;
+pub mod mail;
 pub mod library;
 pub mod logos;
 pub mod migration;
@@ -73,9 +74,11 @@ pub mod rite;
 pub mod ritual;
 pub mod root;
 pub mod simulation;
+pub mod steward;
 pub mod theurgy;
 pub mod universes;
 pub mod upward;
+pub mod attention;
 pub mod vigil;
 pub mod workspace;
 
@@ -428,9 +431,35 @@ pub fn atomic_write(path: &Path, contents: &str) -> Result<(), String> {
     if let Some(parent) = path.parent() {
         std::fs::create_dir_all(parent).map_err(|e| e.to_string())?;
     }
-    let temporary = path.with_extension(format!("tmp{}", std::process::id()));
-    std::fs::write(&temporary, contents).map_err(|e| e.to_string())?;
-    std::fs::rename(&temporary, path).map_err(|e| e.to_string())
+    use std::io::Write;
+    use std::sync::atomic::{AtomicU64, Ordering};
+    static NEXT: AtomicU64 = AtomicU64::new(0);
+    // Readers, rite application and dispatch can write concurrently in one
+    // process. Sharing a PID-only temporary file loses writes at rename.
+    let (temporary, mut file) = loop {
+        let temporary = path.with_extension(format!(
+            "tmp{}-{}",
+            std::process::id(),
+            NEXT.fetch_add(1, Ordering::Relaxed)
+        ));
+        match std::fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&temporary)
+        {
+            Ok(file) => break (temporary, file),
+            Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => continue,
+            Err(error) => return Err(error.to_string()),
+        }
+    };
+    let result = file.write_all(contents.as_bytes()).and_then(|()| {
+        drop(file);
+        std::fs::rename(&temporary, path)
+    });
+    if result.is_err() {
+        let _ = std::fs::remove_file(&temporary);
+    }
+    result.map_err(|error| error.to_string())
 }
 
 /// Append one already-newline-free line to a log, creating it if needed.

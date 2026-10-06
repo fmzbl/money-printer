@@ -75,8 +75,8 @@ fn the_call_that_was_refused_is_the_one_the_scripture_now_teaches() {
 
     // The call that failed, and the call that replaces it.
     let model = Scripted::new(&[
-        "I bind this God against invention.\n```rebis\n((# universe/law) (in-universe (forbid \"invention\" \"invent a figure\")))\n```",
-        "Repaired.\n```rebis\n((# universe/law) (in-every-universe \"invention\" (prohibition \"invent a figure\")))\n```",
+        "I bind this God against invention.\n```rebis\n((# pleroma/fate) (in-aeon \"origin\" (prohibition \"invent a figure\")))\n```",
+        "Repaired.\n```rebis\n((# pleroma/fate) (in-every-aeon \"invention\" (prohibition \"invent a figure\")))\n```",
     ]);
     let vision = consult(
         "write me a business plan",
@@ -92,7 +92,7 @@ fn the_call_that_was_refused_is_the_one_the_scripture_now_teaches() {
     assert_eq!(vision.retries.len(), 1);
     let (_, refusal) = &vision.retries[0];
     assert!(
-        refusal.contains("arity mismatch") && refusal.contains("in-universe"),
+        refusal.contains("arity mismatch") && refusal.contains("in-aeon"),
         "the first attempt is refused exactly as it was in the report: {refusal}"
     );
     assert!(
@@ -173,7 +173,7 @@ fn a_model_that_only_writes_nonsense_changes_nothing_and_says_so() {
 
     // Nonsense, but different nonsense each time: the model is working at it.
     let tape: Vec<String> = (0..attempts())
-        .map(|n| format!("No.\n```rebis\n((# universe/core) (charge \"Nobody{n}\" \"work\"))\n```"))
+        .map(|n| format!("No.\n```rebis\n((# pleroma/core) (command \"Nobody{n}\" \"work\"))\n```"))
         .collect();
     let borrowed: Vec<&str> = tape.iter().map(String::as_str).collect();
     let model = Scripted::new(&borrowed);
@@ -192,7 +192,7 @@ fn a_model_that_only_writes_nonsense_changes_nothing_and_says_so() {
     );
 
     // The same nonsense every time is a circle, and it is left at the repeat.
-    let same = "No.\n```rebis\n((# universe/core) (charge \"Nobody\" \"work\"))\n```";
+    let same = "No.\n```rebis\n((# pleroma/core) (command \"Nobody\" \"work\"))\n```";
     let circling = Scripted::new(&vec![same; attempts()]);
     let error = consult(
         "do it",
@@ -255,16 +255,16 @@ fn an_empty_request_never_reaches_a_model() {
 #[test]
 fn the_ritual_is_found_in_whatever_shape_the_model_answers_in() {
     let fenced = kaos_universe::abraxas::split_public(
-        "Here is the plan.\n```rebis\n((# universe/law) (constitution))\n```\nThat is all.",
+        "Here is the plan.\n```rebis\n((# pleroma/fate) (constitution))\n```\nThat is all.",
     );
     assert_eq!(
         fenced.1.as_deref(),
-        Some("((# universe/law) (constitution))")
+        Some("((# pleroma/fate) (constitution))")
     );
     assert!(fenced.0.starts_with("Here is the plan."));
 
-    let bare = kaos_universe::abraxas::split_public("((# universe/law) (constitution))");
-    assert_eq!(bare.1.as_deref(), Some("((# universe/law) (constitution))"));
+    let bare = kaos_universe::abraxas::split_public("((# pleroma/fate) (constitution))");
+    assert_eq!(bare.1.as_deref(), Some("((# pleroma/fate) (constitution))"));
     assert!(bare.0.is_empty());
 
     let prose = kaos_universe::abraxas::split_public("I would found a God (a big one) for this.");
@@ -410,8 +410,8 @@ fn abraxas_recalls_and_keeps_without_touching_the_universe() {
 
 /// The second refusal from the field: a ritual that forgot its imports.
 ///
-/// Asked to plan an open-source launch, Abraxas wrote `council`, `charge`,
-/// `bind`, `require` and `inscribe` with no `(# multiverse/…)` line, and every
+/// Asked to plan an open-source launch, Abraxas wrote `council`, `command`,
+/// `yoke`, `require` and `inscribe` with no `(# pleroma/…)` line, and every
 /// one came back "undefined macro". The framework is now always in scope, so
 /// the same ritual plans on the first attempt.
 #[test]
@@ -423,7 +423,7 @@ fn a_ritual_that_forgot_its_imports_still_plans() {
     let cosmos = Cosmos::read_in(&world.store, &registry);
 
     let model = Scripted::new(&[
-        "I found Launch.\n```rebis\n((council \"Launch\" \"Plan the open-source launch of Kaos and Rebis.\" \"Researcher\" \"Writer\" \"Critic\")\n (charge \"Launch\" \"Begin.\")\n (bind \"Researcher\" \"Writer\")\n (require \"rigor\" \"attach acceptance criteria and a risk register\")\n (inscribe \"Launch plan\" \"The plan, as a program.\" '(-> \"research\" \"write\")))\n```",
+        "I found Launch.\n```rebis\n((council \"Launch\" \"Plan the open-source launch of Kaos and Rebis.\" \"Researcher\" \"Writer\" \"Critic\")\n (command \"Launch\" \"Begin.\")\n (yoke \"Researcher\" \"Writer\")\n (require \"rigor\" \"attach acceptance criteria and a risk register\")\n (inscribe \"Launch plan\" \"The plan, as a program.\" '(-> \"research\" \"write\")))\n```",
     ]);
     let vision = consult(
         "launch kaos open source",
@@ -460,9 +460,9 @@ fn every_refusal_so_far_is_carried_into_the_next_attempt() {
 
     // Two different wrong rituals, then one that plans.
     let model = Scripted::new(&[
-        "One.\n```rebis\n((# universe/core) (charge \"Nobody\" \"work\"))\n```",
-        "Two.\n```rebis\n((# universe/law) (in-universe (forbid \"invention\" \"invent a figure\")))\n```",
-        "Three.\n```rebis\n((# universe/law) (forbid \"invention\" \"invent a figure\"))\n```",
+        "One.\n```rebis\n((# pleroma/core) (command \"Nobody\" \"work\"))\n```",
+        "Two.\n```rebis\n((# pleroma/fate) (in-aeon \"origin\" \"invention\" (forbid \"invention\" \"invent a figure\")))\n```",
+        "Three.\n```rebis\n((# pleroma/fate) (forbid \"invention\" \"invent a figure\"))\n```",
     ]);
     let vision = consult(
         "keep everyone honest",

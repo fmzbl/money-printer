@@ -153,7 +153,7 @@ impl Host for Queue<'_> {
             }],
         )?;
         Ok(Landing::waiting(format!(
-            "queued — {name:?} is founded by the next host to take {} up: a KAOS window, or `kaos universe run`",
+            "queued — {name:?} is founded by the next host to take {} up: a KAOS window, or `kaos pleroma run`",
             universe.name
         )))
     }
@@ -307,7 +307,26 @@ pub fn apply(registry: &mut Registry, casting: &Casting, host: &mut dyn Host) ->
                 // casting that founds it names the God `name:<Name>` until the
                 // host has made it; by now it has an id.
                 let rite = named_god_resolved(rite, &home, host);
-                apply_here(registry, &home, &rite, host)
+                let applied = apply_here(registry, &home, &rite, host);
+                match (&rite, applied) {
+                    // `(steward archon)`: the fact is the record, the
+                    // catalogue entry is what routing reads.
+                    (Rite::Remember { verb, subject, .. }, Ok(landing))
+                        if verb == crate::steward::VERB =>
+                    {
+                        crate::steward::designate(&registry.root, subject, |name| {
+                            host.founded(&home, name)
+                        })
+                        .map(|god| {
+                            Landing::done(format!(
+                                "{} is the steward of this Pleroma ({god}); {}",
+                                subject.trim(),
+                                landing.message
+                            ))
+                        })
+                    }
+                    (_, applied) => applied,
+                }
             }
         };
         match result {
@@ -324,6 +343,12 @@ pub fn apply(registry: &mut Registry, casting: &Casting, host: &mut dyn Host) ->
             }
             Err(error) => outcome.failed.push((description, error)),
         }
+    }
+    // Queued work belongs to a host, and an idle one is asleep: wake it so the
+    // charges start now. One running a pass picks them up within it (see
+    // `delivery_dispatch::pass`).
+    if !outcome.queued.is_empty() || !outcome.applied.is_empty() {
+        crate::host::wake(&crate::god_store_of(&registry.root));
     }
     outcome
 }

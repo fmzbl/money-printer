@@ -7,12 +7,12 @@ fn repro_loom() {
     world.found("a1b2", "Planner");
     let registry = kaos_universe::universes::Registry::open_in(&world.universe_dir()).unwrap();
     let universe = registry.active();
-    let one = r#"((# universe/cosmos)
-  (found "Loom" "weave")
-  (in-god "Loom" (
-    (summon "Cataloguer" "catalogue")
-    (summon "Redesigner" "redesign")
-    (bind "Cataloguer" "Redesigner"))))"#;
+    let one = r#"((# pleroma/aeons)
+  (enthrone "Loom" "weave")
+  (in-archon "Loom" (
+    (emanate "Cataloguer" "catalogue")
+    (emanate "Redesigner" "redesign")
+    (yoke "Cataloguer" "Redesigner"))))"#;
     let casting = world.plan(&registry, &universe, "a1b2", one);
     println!(
         "one: {:?}",

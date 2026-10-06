@@ -23,7 +23,6 @@
 use crate::chronicle::{Chronicle, Fact};
 use crate::cosmos::Cosmos;
 use crate::universes::{Registry, Universe};
-use rayon::prelude::*;
 use serde_json::json;
 
 /// How many characters of an answer a chronicle fact keeps. A fact is one
@@ -70,6 +69,13 @@ struct Assignment {
     id: u64,
     /// The hint shots its universe grants it; see [`crate::hints`].
     hints: Option<crate::hints::Grant>,
+    /// Its direct reports: (name, status, queued charges).
+    team: Vec<(String, String, usize)>,
+    /// The beings it is yoked with: a yoke is a promise they speak directly.
+    peers: Vec<String>,
+    /// Its place in the Pleroma when it is a God's Power: steward, or who
+    /// its steward is. See [`crate::steward::doctrine`].
+    pleroma: Option<String>,
 }
 
 impl Assignment {
@@ -77,7 +83,7 @@ impl Assignment {
     /// the one instruction that keeps a charged worker honest about its limits.
     fn system(&self) -> String {
         let mut text = format!(
-            "You are {}, a being of the God {} in a Kaos universe.\n",
+            "You are {}, a being of the God {} in a Kaos Aeon.\n",
             self.being_name, self.god_name
         );
         if self.task.trim().is_empty() {
@@ -88,6 +94,47 @@ impl Assignment {
         } else {
             text.push_str(&format!("\nYOUR OBJECTIVE\n{}\n", self.task.trim()));
         }
+        if !self.team.is_empty() {
+            // A manager given the same "carry out the charge" as a worker did
+            // the work itself: observed live, a Power enthroned beside a
+            // Fixer, a Tester and a Scribe fixed, tested and wrote the
+            // changelog in its own first turn, leaving all three nothing.
+            let members = self
+                .team
+                .iter()
+                .map(|(name, status, queued)| {
+                    if *queued > 0 {
+                        format!("{name} ({status}, {queued} queued)")
+                    } else {
+                        format!("{name} ({status})")
+                    }
+                })
+                .collect::<Vec<_>>()
+                .join(", ");
+            text.push_str(&format!(
+                "\nYOU LEAD A TEAM: {members}. You manage; they do the work. Hand each piece of the charge to the member suited to it with bash `kaos pleroma send \"{god}/MEMBER\" \"BRIEF\" --from \"{god}/{me}\"`, where MEMBER is the member's name and BRIEF is your own words: the goal, where, and how to check it is done; work already queued for a member runs on its own, so do not repeat it. Do not do a member's task yourself. Use your own tools only to check what they report. End your turn once the work is handed out: their reports arrive as later turns, and you answer the charge from their evidence.\n",
+                god = self.god_name,
+                me = self.being_name,
+            ));
+        }
+        if !self.peers.is_empty() {
+            // A yoke in a window is a channel the workers use; run headless,
+            // a being was never told it had one. Observed: a yoked Fixer
+            // reported only upward, and the Chronicler it was joined to wrote
+            // the changelog without hearing what changed.
+            text.push_str(&format!(
+                "\nYOKED WITH: {peers}. You are joined so you speak directly: when your work produces something they need (what you changed, what you found, what is ready for them), tell them yourself before you finish, with bash `kaos pleroma send \"{god}/PEER\" \"MESSAGE\" --from \"{god}/{me}\"`, where PEER is their name and MESSAGE is what they need in your own words, and say in your answer that you did.\n",
+                peers = self.peers.join(", "),
+                god = self.god_name,
+                me = self.being_name,
+            ));
+        }
+        if let Some(pleroma) = &self.pleroma {
+            text.push_str(pleroma);
+        }
+        text.push_str(
+            "\nEVERYTHING IS CONNECTED: you can reach any being in any Archon, Aeon or Pleroma with bash `kaos pleroma send \"Archon/Angel\" \"message\" --from \"<your Archon>/<your name>\"` (an Archon alone reaches its Power). Use it to hand findings to whoever can use them or to ask another court for what only it knows; replies arrive as later turns, so do not wait or poll, and do not send acknowledgements.\n",
+        );
         text.push_str(&format!(
             "\nYou have a full Kaos tool runtime. Carry out the charge, inspect files, edit and test as needed, and verify the result. Your workspace is {}. Prior work and agent context are under {}. Read relevant history before resuming. Do not rewrite live workspace.json or bypass rite acceptance. Report concrete evidence and any remaining blockers.\n",
             self.cwd.display(), self.root.join("context").display(),
@@ -206,6 +253,27 @@ fn assignment(cosmos: &Cosmos, god_id: &str, being_id: &str, message: &str) -> O
         root: god.root.clone(),
         id: being.id,
         hints: None,
+        team: god
+            .beings
+            .iter()
+            .filter(|member| member.manager == Some(being.id))
+            .map(|member| (member.name.clone(), member.status.clone(), member.queued))
+            .collect(),
+        peers: god
+            .links
+            .iter()
+            .filter_map(|(a, b)| match (*a == being.id, *b == being.id) {
+                (true, _) => Some(*b),
+                (_, true) => Some(*a),
+                _ => None,
+            })
+            .filter_map(|id| god.beings.iter().find(|peer| peer.id == id))
+            .map(|peer| peer.name.clone())
+            .collect(),
+        pleroma: god
+            .root
+            .parent()
+            .and_then(|store| crate::steward::doctrine(store, &god.id, being.id)),
     })
 }
 
@@ -345,7 +413,29 @@ pub fn dispatch(
             )
             .map(|(answer, _)| answer)
         } else {
-            consult(&assignment.model, &assignment)
+            match consult(&assignment.model, &assignment) {
+                // The being was attuned to a mind this machine cannot reach:
+                // a model name that does not exist, a provider with no key.
+                // Nothing ran, so the charge is answered on the machine's
+                // mind instead of failing the being before it began — which
+                // is how whole courts stopped, one unreachable model at a
+                // time. The chronicle says which mind answered.
+                Err(error) if unreachable_mind(&error) => {
+                    let fallback = kaos_agent::provider::global_model();
+                    if fallback.trim().is_empty() || fallback == assignment.model {
+                        return Err(error);
+                    }
+                    remember(
+                        &chronicle,
+                        universe,
+                        &dispatched,
+                        "rerouted",
+                        &format!("{} is unreachable ({}); answering on {fallback}", assignment.model, error.trim()),
+                    );
+                    consult(&fallback, &assignment)
+                }
+                other => other,
+            }
         }
     };
     let answer = match universe.root.parent() {
@@ -529,7 +619,7 @@ fn note(log: &std::path::Path, text: &str) {
 /// named the work could be taken twice by a second host.
 ///
 /// `within` is the universe whose beat this is: only Gods living there are
-/// worked. A host is scoped — `kaos universe run --in pleroma` is a promise
+/// worked. A host is scoped — `kaos pleroma run --in pleroma` is a promise
 /// that the other universes are left alone — and a dispatcher that read the
 /// whole store broke that promise in the most expensive way there is, by
 /// spending model turns on somebody else's God. An empty `within` works every
@@ -579,172 +669,353 @@ fn pass_with(
     }
 
     let run = &run;
-    let results: Vec<Dispatch> = gods
-        .par_iter()
-        .flat_map_iter(|god_id| {
-            let mut dropped = 0usize;
-            let mut runs: Vec<Dispatch> = Vec::new();
-            // Every being this pass has already served; the pick skips them
-            // until only repeat work remains. Seeded with the beings the
-            // previous pass served, so the rotation carries across passes:
-            // without the seed every pass restarted at the snapshot's first
-            // owed beings, and long turns meant every pass repeated the same
-            // first few — beings later in the order were never taken at all
-            // (the live case: a gate queue never dispatched while two heavy
-            // queues traded first turns pass after pass).
-            let served_file = log
-                .parent()
-                .map(|dir| dir.join(format!("dispatch-served-{god_id}.json")));
-            let mut served: std::collections::BTreeSet<String> = served_file
-                .as_deref()
-                .and_then(|path| std::fs::read_to_string(path).ok())
-                .and_then(|text| serde_json::from_str::<Vec<String>>(&text).ok())
-                .map(|ids| ids.into_iter().collect())
-                .unwrap_or_default();
-            // A being whose charge was requeued for a transient failure
-            // rests until the next pass: retrying inside the same pass
-            // would spend the whole budget on one failing wire.
-            let mut resting: std::collections::BTreeSet<String> = std::collections::BTreeSet::new();
-            while runs.len() < MAX_CALLS_PER_PASS {
-                let cosmos = Cosmos::read_in(store, registry);
-                let Some(god) = cosmos.gods.iter().find(|god| &god.id == god_id) else {
-                    break;
-                };
-                // Fair pick among this God's owing beings: the first one the
-                // snapshot offers that has not been served in this pass
-                // yet — a round-robin over every owing being, not the two
-                // longest queues. Picking on the last being served alone
-                // alternated between two heavy queues forever: the log
-                // showed a God whose gate (in a third being's queue) never
-                // dispatched while two q≈100 beings traded every turn.
-                let owed: Vec<String> = take(&cosmos)
-                    .into_iter()
-                    .filter(|(god, _, _)| god == god_id)
-                    .map(|(_, being, _)| being)
-                    .filter(|being| !resting.contains(being))
-                    .collect();
-                let Some(being_id) = owed
-                    .iter()
-                    .find(|being| !served.contains(*being))
-                    .or_else(|| owed.first())
-                    .cloned()
-                else {
-                    break;
-                };
-                let Some(message) = queue_head(&god.root, &being_id) else {
-                    break;
-                };
-                let Ok(_lock) = crate::workspace::Lock::acquire(&god.root) else {
-                    note(&log, &format!("skip {god_id}: god is held open"));
-                    break;
-                };
-                let just_dropped = decayed(&god.root, &being_id, &message);
-                dropped += just_dropped;
-                if just_dropped > 0 {
-                    drop(_lock);
-                    continue;
-                }
-                if !consume_queue_head(&god.root, &being_id, &message) {
-                    note(
-                        &log,
-                        &format!("skip {god_id}/{being_id}: queue moved under the pass"),
-                    );
-                    drop(_lock);
-                    continue;
-                }
-                note(
-                    &log,
-                    &format!(
-                        "take {god_id}/{being_id}: {}",
-                        message.chars().take(100).collect::<String>()
-                    ),
-                );
-                let universe = registry
-                    .resolve(&god.universe)
-                    .unwrap_or_else(|_| registry.active());
-                let result = run(&cosmos, &universe, god_id, &being_id, &message);
-                let finished = if result.answer.is_ok() {
-                    "answered"
-                } else {
-                    "failed"
-                };
-                note(
-                    &log,
-                    &format!(
-                        "{finished} {god_id}/{being_id}: {}",
-                        match &result.answer {
-                            Ok(text) => text.chars().take(100).collect::<String>(),
-                            Err(error) => error.chars().take(100).collect(),
-                        }
-                    ),
-                );
-                // A transiently rested being is not served — it is waiting
-                // to be served again, so it must not carry into the next
-                // pass's rotation seed.
-                if !(result.answer.is_err() && transient(result.answer.as_ref().unwrap_err())) {
-                    served.insert(being_id.clone());
-                }
-                let completion = complete_turn(
-                    &god.root,
-                    &crate::universe_dir_in(store),
-                    &god.id,
-                    &god.name,
-                    &god.universe,
-                    &being_id,
-                    &message,
-                    &result.answer,
-                );
-                match completion {
-                    Err(error) => runs.push(Dispatch {
-                        answer: Err(error),
-                        ..result
-                    }),
-                    Ok(woken_parent) => {
-                        // A completion wakes its manager for the NEXT pass.
-                        // Running that synthesis immediately would let every
-                        // worker consume two of this pass's bounded slots and
-                        // starve unrelated queues behind it.
-                        if let Some(parent) = woken_parent {
-                            resting.insert(parent);
-                        }
-                        if let Err(error) = &result.answer {
-                            if transient(error) {
-                                resting.insert(being_id.clone());
-                                note(
-                                    &log,
-                                    &format!(
-                                        "requeue {god_id}/{being_id}: transient failure, \
-                                         one attempt per pass"
-                                    ),
-                                );
-                            }
-                        }
-                        runs.push(result);
+    let listening = Listening::new(gods.len() + 1, crate::host::wake_path(store));
+    let results = std::sync::Mutex::new(Vec::new());
+    let serve = |god_id: &String| {
+        let mut idle = false;
+        let mut dropped = 0usize;
+        let mut runs: Vec<Dispatch> = Vec::new();
+        // The order this God's beings were last served in, oldest first,
+        // carried across passes. The pick is the owing being served least
+        // recently (never served counts as oldest). Two earlier shapes
+        // starved real queues: a fresh set per pass re-took the snapshot's
+        // first beings every pass, and a carried *set* filled up once every
+        // being had been served — after that the pick fell back to the
+        // snapshot's first owed being, the manager, whose queue never
+        // empties (links, letters and reports keep landing in it), and the
+        // workers' charges sat queued for hours.
+        let served_file = log
+            .parent()
+            .map(|dir| dir.join(format!("dispatch-served-{god_id}.json")));
+        let mut served: Vec<String> = served_file
+            .as_deref()
+            .and_then(|path| std::fs::read_to_string(path).ok())
+            .and_then(|text| serde_json::from_str::<Vec<String>>(&text).ok())
+            .unwrap_or_default();
+        // A being whose charge was requeued for a transient failure
+        // rests until the next pass: retrying inside the same pass
+        // would spend the whole budget on one failing wire.
+        let mut resting: std::collections::BTreeSet<String> = std::collections::BTreeSet::new();
+        while runs.len() < MAX_CALLS_PER_PASS {
+            // Letters a window's `god.message` left here, delivered now that
+            // no window holds this God, so they are turns rather than files.
+            if god_root_of(store, god_id).join("mail").join("inbox").is_dir()
+                || god_root_of(store, god_id).join("universe").join("inbox").is_dir()
+            {
+                if let Ok(_lock) = crate::workspace::Lock::acquire(&god_root_of(store, god_id)) {
+                    let delivered = crate::mail::drain_closed(&god_root_of(store, god_id));
+                    if delivered > 0 {
+                        note(&log, &format!("mail {god_id}: {delivered} letter(s) delivered"));
+                    }
+                    let (applied, failed) = apply_waiting_rites(&god_root_of(store, god_id));
+                    if applied > 0 || !failed.is_empty() {
+                        note(
+                            &log,
+                            &format!(
+                                "rites {god_id}: {applied} applied{}",
+                                failed
+                                    .iter()
+                                    .map(|error| format!("; dropped: {error}"))
+                                    .collect::<String>()
+                            ),
+                        );
                     }
                 }
             }
-            if !served.is_empty() {
-                if let Some(path) = &served_file {
-                    if let Err(error) =
-                        std::fs::write(path, serde_json::to_string(&served).unwrap())
-                    {
-                        note(&log, &format!("served-set write failed: {error}"));
-                    }
+            let cosmos = Cosmos::read_in(store, registry);
+            let Some(god) = cosmos.gods.iter().find(|god| &god.id == god_id) else {
+                break;
+            };
+            // Fair pick among this God's owing beings: the one served least
+            // recently — a round-robin over every owing being, not the two
+            // longest queues and not whoever sits first in the snapshot.
+            let owed: Vec<String> = take(&cosmos)
+                .into_iter()
+                .filter(|(god, _, _)| god == god_id)
+                .map(|(_, being, _)| being)
+                .filter(|being| !resting.contains(being))
+                .collect();
+            let Some(being_id) = owed
+                .iter()
+                .min_by_key(|being| served.iter().position(|done| done == *being))
+                .cloned()
+            else {
+                if listening.wait(&mut idle) {
+                    continue;
                 }
-            } else if let Some(path) = &served_file {
-                let _ = std::fs::remove_file(path);
+                break;
+            };
+            listening.working(&mut idle);
+            let Some(message) = queue_head(&god.root, &being_id) else {
+                break;
+            };
+            let Ok(_lock) = crate::workspace::Lock::acquire(&god.root) else {
+                note(&log, &format!("skip {god_id}: god is held open"));
+                break;
+            };
+            let just_dropped = decayed(&god.root, &being_id, &message);
+            dropped += just_dropped;
+            if just_dropped > 0 {
+                drop(_lock);
+                continue;
             }
-            if dropped > 0 {
+            if !consume_queue_head(&god.root, &being_id, &message) {
                 note(
                     &log,
-                    &format!("decay dropped {dropped} duplicate charge(s) in {god_id}"),
+                    &format!("skip {god_id}/{being_id}: queue moved under the pass"),
                 );
+                drop(_lock);
+                continue;
             }
-            runs
-        })
-        .collect();
+            note(
+                &log,
+                &format!(
+                    "take {god_id}/{being_id}: {}",
+                    message.chars().take(100).collect::<String>()
+                ),
+            );
+            let universe = registry
+                .resolve(&god.universe)
+                .unwrap_or_else(|_| registry.active());
+            let result = run(&cosmos, &universe, god_id, &being_id, &message);
+            let finished = if result.answer.is_ok() {
+                "answered"
+            } else {
+                "failed"
+            };
+            note(
+                &log,
+                &format!(
+                    "{finished} {god_id}/{being_id}: {}",
+                    match &result.answer {
+                        Ok(text) => text.chars().take(100).collect::<String>(),
+                        Err(error) => error.chars().take(100).collect(),
+                    }
+                ),
+            );
+            // A transiently rested being is not served — it is waiting
+            // to be served again, so it must not carry into the next
+            // pass's rotation seed.
+            if !(result.answer.is_err() && transient(result.answer.as_ref().unwrap_err())) {
+                served.retain(|done| done != &being_id);
+                served.push(being_id.clone());
+            }
+            let completion = complete_turn(
+                &god.root,
+                &crate::universe_dir_in(store),
+                &god.id,
+                &god.name,
+                &god.universe,
+                &being_id,
+                &message,
+                &result.answer,
+            );
+            match completion {
+                Err(error) => runs.push(Dispatch {
+                    answer: Err(error),
+                    ..result
+                }),
+                Ok(woken_parent) => {
+                    // A completion wakes its manager for the NEXT pass.
+                    // Running that synthesis immediately would let every
+                    // worker consume two of this pass's bounded slots and
+                    // starve unrelated queues behind it.
+                    if let Some(parent) = woken_parent {
+                        resting.insert(parent);
+                        crate::host::wake(store);
+                    }
+                    if let Err(error) = &result.answer {
+                        if transient(error) {
+                            resting.insert(being_id.clone());
+                            note(
+                                &log,
+                                &format!(
+                                    "requeue {god_id}/{being_id}: transient failure, \
+                                     one attempt per pass"
+                                ),
+                            );
+                        }
+                    }
+                    runs.push(result);
+                }
+            }
+        }
+        if !served.is_empty() {
+            if let Some(path) = &served_file {
+                if let Err(error) =
+                    std::fs::write(path, serde_json::to_string(&served).unwrap())
+                {
+                    note(&log, &format!("served-set write failed: {error}"));
+                }
+            }
+        } else if let Some(path) = &served_file {
+            let _ = std::fs::remove_file(path);
+        }
+        if dropped > 0 {
+            note(
+                &log,
+                &format!("decay dropped {dropped} duplicate charge(s) in {god_id}"),
+            );
+        }
+        listening.leave(idle);
+        results.lock().unwrap_or_else(std::sync::PoisonError::into_inner).extend(runs);
+    };
+    // One thread per God rather than a pool: a God listening for work sleeps,
+    // and a sleeper on a pool thread would keep an unstarted God from running.
+    std::thread::scope(|threads| {
+        for god_id in &gods {
+            threads.spawn(|| serve(god_id));
+        }
+        // A God founded while this pass runs gets its own thread here instead
+        // of waiting for every other God's turns to end.
+        let mut started: std::collections::BTreeSet<String> = gods.iter().cloned().collect();
+        let mut idle = true;
+        listening.wait_start(&mut idle);
+        while listening.wait(&mut idle) {
+            let cosmos = Cosmos::read_in(store, registry);
+            let owing: std::collections::BTreeSet<String> =
+                take(&cosmos).into_iter().map(|(god, _, _)| god).collect();
+            for god in &cosmos.gods {
+                let fresh = !god.open
+                    && owing.contains(&god.id)
+                    && (within.is_empty() || god.universe == within)
+                    && ownership.as_ref().is_none_or(|(catalog, selected)| {
+                        catalog.home_of(&god.id).id == selected.id
+                    })
+                    && started.insert(god.id.clone());
+                if fresh {
+                    note(&log, &format!("joins pass: {}", god.id));
+                    listening.arrive();
+                    let god_id = god.id.clone();
+                    let serve = &serve;
+                    threads.spawn(move || serve(&god_id));
+                }
+            }
+        }
+        listening.leave(idle);
+    });
+    let results = results.into_inner().unwrap_or_else(std::sync::PoisonError::into_inner);
     note(&log, &format!("pass ends: {} turn(s) run", results.len()));
     results
+}
+
+fn god_root_of(store: &std::path::Path, god: &str) -> std::path::PathBuf {
+    store.join(god)
+}
+
+/// Apply the rites waiting in a God's own inbox, between its turns.
+///
+/// A rite for a God whose lock is held goes to that inbox, and only a window
+/// used to drain it. A host running the God's beings holds the same lock, so
+/// rites accepted while one of its turns ran waited for a window that never
+/// came (observed: a Power's brief to its worker sat there for a whole run).
+/// The caller holds the God's lock. What only a window can perform is put
+/// back, in order; a rite that fails is dropped with its reason, as the host
+/// drops a rite for a God that no longer exists, rather than retried forever.
+/// Answers how many applied and why any failed.
+fn apply_waiting_rites(god_root: &std::path::Path) -> (usize, Vec<String>) {
+    let inbox = god_root.join("universe").join("inbox");
+    if !inbox.is_dir() {
+        return (0, Vec::new());
+    }
+    let mut applied = 0;
+    let mut failed = Vec::new();
+    let mut left = Vec::new();
+    for rite in crate::delivery::collect(&inbox) {
+        match crate::host::write_through(god_root, &rite) {
+            Some(Ok(_)) => applied += 1,
+            Some(Err(error)) => failed.push(format!("{} — {error}", rite.describe())),
+            None => left.push(rite),
+        }
+    }
+    if !left.is_empty() {
+        let _ = crate::delivery::post(&inbox, &left);
+    }
+    (applied, failed)
+}
+
+/// How often a listener checks the wake signal, and the longest it goes
+/// without re-reading its queues when no signal comes.
+const LISTEN_TICK: std::time::Duration = std::time::Duration::from_millis(250);
+const LISTEN_AT_MOST: std::time::Duration = std::time::Duration::from_secs(30);
+
+/// Who in a pass is still working, so an idle God knows whether to wait.
+///
+/// A pass used to give each God its turns and end when the slowest finished.
+/// A God with nothing queued at the start left at once, so a rite charging it
+/// a minute later waited for every other God's turns: observed as an 85
+/// minute pass during which newly accepted charges sat untouched. Now an idle
+/// God listens while anyone else in the pass still works, and the pass ends
+/// when everyone is idle at once. Nothing is spent while listening; turns
+/// still obey [`MAX_CALLS_PER_PASS`]. A listener re-reads its queues when
+/// [`crate::host::wake`] fires (every apply does) rather than on a timer, so
+/// many idle Gods cost a stat each, not a Cosmos read each.
+struct Listening {
+    alive: std::sync::atomic::AtomicUsize,
+    idle: std::sync::atomic::AtomicUsize,
+    wake: std::path::PathBuf,
+}
+
+impl Listening {
+    fn new(alive: usize, wake: std::path::PathBuf) -> Self {
+        Self {
+            alive: std::sync::atomic::AtomicUsize::new(alive),
+            idle: std::sync::atomic::AtomicUsize::new(0),
+            wake,
+        }
+    }
+
+    fn busy(&self) -> usize {
+        use std::sync::atomic::Ordering::SeqCst;
+        self.alive.load(SeqCst).saturating_sub(self.idle.load(SeqCst))
+    }
+
+    /// Mark the caller idle; answer whether to keep listening, after a sleep.
+    fn wait(&self, idle: &mut bool) -> bool {
+        if !*idle {
+            *idle = true;
+            self.idle.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        }
+        let seen = std::fs::read_to_string(&self.wake).unwrap_or_default();
+        let began = std::time::Instant::now();
+        while began.elapsed() < LISTEN_AT_MOST {
+            // The signal first: the last worker can finish in the same tick
+            // that charged this God, and leaving on "nobody busy" before
+            // reading it would drop that charge until the next pass.
+            if std::fs::read_to_string(&self.wake).unwrap_or_default() != seen {
+                return true;
+            }
+            if self.busy() == 0 {
+                return false;
+            }
+            std::thread::sleep(LISTEN_TICK);
+        }
+        true
+    }
+
+    /// The watcher starts idle: it is listening, never working.
+    fn wait_start(&self, idle: &mut bool) {
+        if *idle {
+            self.idle.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        }
+    }
+
+    fn working(&self, idle: &mut bool) {
+        if std::mem::take(idle) {
+            self.idle.fetch_sub(1, std::sync::atomic::Ordering::SeqCst);
+        }
+    }
+
+    fn arrive(&self) {
+        self.alive.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+    }
+
+    fn leave(&self, idle: bool) {
+        if idle {
+            self.idle.fetch_sub(1, std::sync::atomic::Ordering::SeqCst);
+        }
+        self.alive.fetch_sub(1, std::sync::atomic::Ordering::SeqCst);
+    }
 }
 
 /// The stale `"running"` labels in every closed God of the store are
@@ -938,6 +1209,22 @@ const DUPLICATE_DECAY_WINDOW: usize = 24;
 /// pass forever.
 pub const MAX_DISPATCH_RETRIES: u64 = 3;
 
+/// Whether a turn failed because its mind cannot be reached at all — before
+/// any model call or tool action — rather than in the work.
+fn unreachable_mind(error: &str) -> bool {
+    let lower = error.to_lowercase();
+    [
+        "api_key is not set",
+        "model not found",
+        "no such model",
+        "unknown model",
+        "is not a valid model",
+        "http 404",
+    ]
+    .iter()
+    .any(|mark| lower.contains(mark))
+}
+
 /// Whether a dispatch failure is the kind worth taking again: the wire, not
 /// the work. An attunement to an offline mind, or a binary built without
 /// the `api` feature, is a decision — not a hiccup — and is left where it
@@ -1107,7 +1394,16 @@ fn complete_turn(
         }
     }
     crate::atomic_write(&path, &state.to_string())?;
-    if settled && !quiet_vigil && parent.is_none() {
+    let kind = crate::upward::completion_kind(&status, outcome);
+    // A Pleroma with a steward hears its Archons through it: the report goes
+    // to the steward's Power as mail. Only the steward's own reports, and any
+    // the steward could not be sent, rise to Abraxas.
+    let to_steward = settled
+        && !quiet_vigil
+        && parent.is_none()
+        && crate::steward::route_report(catalogue, god_id, god_name, kind, outcome)
+            .unwrap_or(false);
+    if settled && !quiet_vigil && parent.is_none() && !to_steward {
         let catalog = crate::Catalog::open_in(catalogue)?;
         let multiverse = catalog.home_of(god_id);
         crate::upward::post(
@@ -1116,7 +1412,7 @@ fn complete_turn(
             god_name,
             &multiverse.id,
             universe,
-            crate::upward::completion_kind(&status, outcome),
+            kind,
             outcome,
         )?;
     }
@@ -1386,6 +1682,9 @@ mod tests {
             root: root.clone(),
             id: 7,
             hints: None,
+            team: Vec::new(),
+            peers: Vec::new(),
+            pleroma: None,
         };
         let prompt = assignment.user();
         assert!(prompt.contains("Lucia Costa"), "{prompt}");
@@ -1538,6 +1837,117 @@ mod tests {
         .unwrap();
         std::fs::write(root.join("meta.json"), json!({"name":name}).to_string()).unwrap();
         root
+    }
+
+    /// A rite left for a busy God is applied by the host between turns; one
+    /// only a window can perform waits for it.
+    #[test]
+    fn rites_waiting_for_a_busy_god_are_applied_between_its_turns() {
+        let root = std::env::temp_dir().join(format!("kaos-dispatch-rites-{}", crate::stamp()));
+        let god_root = queued_god(&root.join("store"), "a1b2", "Ledger");
+        let inbox = god_root.join("universe").join("inbox");
+        crate::delivery::post(
+            &inbox,
+            &[
+                crate::Rite::Charge {
+                    god: "a1b2".into(),
+                    being: "5".into(),
+                    message: "Brief from the Power.".into(),
+                },
+                crate::Rite::Unmake { god: "a1b2".into() },
+            ],
+        )
+        .unwrap();
+        let (applied, failed) = apply_waiting_rites(&god_root);
+        assert_eq!((applied, failed.len()), (1, 0));
+        let workspace: serde_json::Value =
+            serde_json::from_str(&std::fs::read_to_string(god_root.join("workspace.json")).unwrap())
+                .unwrap();
+        assert_eq!(workspace["agents"][5]["queue"], json!(["Brief from the Power."]));
+        let left = crate::delivery::collect(&inbox);
+        assert!(matches!(&left[..], [crate::Rite::Unmake { .. }]), "{left:?}");
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    /// A being with reports is told to hand the work to them; one without is
+    /// told to do it.
+    #[test]
+    fn a_lead_is_told_to_delegate_and_a_worker_is_not() {
+        let root = std::env::temp_dir().join(format!("kaos-dispatch-lead-{}", crate::stamp()));
+        let store = root.join("store");
+        queued_god(&store, "a1b2", "Ledger");
+        let registry = Registry::open_in(&crate::universe_dir_in(&store)).unwrap();
+        registry.place("a1b2", &registry.active()).unwrap();
+        let cosmos = Cosmos::read_in(&store, &registry);
+        let lead = assignment(&cosmos, "a1b2", "0", "Close the month.").unwrap().system();
+        assert!(lead.contains("YOU LEAD A TEAM: Scribe (idle, 1 queued)"), "{lead}");
+        assert!(lead.contains(r#"kaos pleroma send "Ledger/MEMBER" "BRIEF""#), "{lead}");
+        assert!(lead.contains(r#"--from "Ledger/Ledger""#), "{lead}");
+        let worker = assignment(&cosmos, "a1b2", "1", "Write it down.").unwrap().system();
+        assert!(!worker.contains("YOU LEAD A TEAM"), "{worker}");
+        assert!(!worker.contains("YOKED WITH"), "{worker}");
+        // Yoke the Scribe to the Third: each is told it may speak to the other.
+        let path = store.join("a1b2/workspace.json");
+        let mut workspace: serde_json::Value =
+            serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
+        workspace["network"] = json!({"links": [[1, 5]], "messages": []});
+        crate::atomic_write(&path, &workspace.to_string()).unwrap();
+        let cosmos = Cosmos::read_in(&store, &registry);
+        let scribe = assignment(&cosmos, "a1b2", "1", "Write it down.").unwrap().system();
+        assert!(scribe.contains("YOKED WITH: Third."), "{scribe}");
+        assert!(scribe.contains(r#"--from "Ledger/Scribe""#), "{scribe}");
+        let third = assignment(&cosmos, "a1b2", "5", "Help.").unwrap().system();
+        assert!(third.contains("YOKED WITH: Scribe."), "{third}");
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    /// A God with nothing to do when a pass starts still takes a charge that
+    /// arrives while another God works: the pass does not make it wait for
+    /// every other God's turns to end.
+    #[test]
+    fn a_god_idle_at_the_start_of_a_pass_takes_work_charged_during_it() {
+        let root = std::env::temp_dir().join(format!("kaos-dispatch-listen-{}", crate::stamp()));
+        let store = root.join("store");
+        let busy = queued_god(&store, "a1a1", "Busy God");
+        let idle = queued_god(&store, "b2b2", "Idle God");
+        let registry = Registry::open_in(&crate::universe_dir_in(&store)).unwrap();
+        let origin = registry.active();
+        registry.place("a1a1", &origin).unwrap();
+        registry.place("b2b2", &origin).unwrap();
+        let set_queues = |god: &std::path::Path, first: serde_json::Value| {
+            let path = god.join("workspace.json");
+            let mut state: serde_json::Value =
+                serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
+            state["agents"][1]["queue"] = first;
+            state["agents"][4]["queue"] = json!([]);
+            state["agents"][4]["status"] = "idle".into();
+            crate::atomic_write(&path, &state.to_string()).unwrap();
+        };
+        set_queues(&busy, json!(["long work"]));
+        set_queues(&idle, json!([]));
+        let runs = pass_with(&registry, &store, &origin.id, |_, _, god, being, message| {
+            if god == "a1a1" {
+                // Long enough for the idle God to have found nothing and
+                // started listening; then a rite charges it.
+                std::thread::sleep(std::time::Duration::from_millis(600));
+                set_queues(&idle, json!(["charged mid-pass"]));
+                crate::host::wake(&store);
+            }
+            Dispatch {
+                god: god.into(),
+                being: being.into(),
+                model: "scripted".into(),
+                message: message.into(),
+                answer: Ok("done".into()),
+            }
+        });
+        let taken: Vec<_> = runs.iter().map(|run| (run.god.as_str(), run.message.as_str())).collect();
+        assert!(taken.contains(&("a1a1", "long work")), "{taken:?}");
+        assert!(
+            taken.contains(&("b2b2", "charged mid-pass")),
+            "the idle God took its new charge in the same pass: {taken:?}"
+        );
+        let _ = std::fs::remove_dir_all(root);
     }
 
     #[test]
@@ -1742,6 +2152,52 @@ mod tests {
         std::fs::remove_dir_all(&root).ok();
     }
 
+    /// The live starvation (2026-10-05): once every being had been served
+    /// once, the persisted served set held all of them, the "not yet served"
+    /// pick found nobody, and every pick fell back to the snapshot's first
+    /// owed being — the manager, whose queue never empties because links,
+    /// letters and reports keep landing in it. Workers' charges sat queued
+    /// for hours. The pick must be least-recently-served, not first.
+    #[test]
+    fn a_saturated_rotation_still_reaches_a_worker_behind_a_chatty_manager() {
+        let root = std::env::temp_dir().join(format!("kaos-dispatch-lru-{}", crate::stamp()));
+        let store = root.join("store");
+        let god_root = queued_god(&store, "e1e1", "Ledger");
+        let registry = Registry::open_in(&crate::universe_dir_in(&store)).unwrap();
+        let origin = registry.active();
+        registry.place("e1e1", &origin).unwrap();
+        let path = god_root.join("workspace.json");
+        let mut state: serde_json::Value =
+            serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
+        state["agents"][0]["queue"] = json!(["note one", "note two", "note three", "note four", "note five"]);
+        state["agents"][1]["queue"] = json!([]);
+        state["agents"][4]["queue"] = json!([]);
+        state["agents"][4]["status"] = "idle".into();
+        state["agents"][5]["queue"] = json!(["the worker's order"]);
+        crate::atomic_write(&path, &state.to_string()).unwrap();
+        // Every being has been served before: the steady state of a live store.
+        let served = crate::universe_dir_in(&store).join("dispatch-served-e1e1.json");
+        std::fs::create_dir_all(served.parent().unwrap()).unwrap();
+        std::fs::write(&served, r#"["0","1","2","3","4","5"]"#).unwrap();
+        let runs = pass_with(&registry, &store, &origin.id, |_, _, god, being, message| Dispatch {
+            god: god.into(),
+            being: being.into(),
+            model: "scripted".into(),
+            message: message.into(),
+            answer: Ok("done".into()),
+        });
+        let taken: Vec<_> = runs.iter().map(|run| (run.being.as_str(), run.message.as_str())).collect();
+        assert!(
+            taken.contains(&("5", "the worker's order")),
+            "the worker's queued rite ran despite the manager's endless queue: {taken:?}"
+        );
+        assert!(
+            taken.iter().filter(|(being, _)| *being == "0").count() < MAX_CALLS_PER_PASS,
+            "the manager did not take every slot of the pass: {taken:?}"
+        );
+        std::fs::remove_dir_all(&root).ok();
+    }
+
     /// A queue head that exactly duplicates the charge behind it decays: the
     /// duplicate is dropped so it never buys a model turn, while a differing
     /// queue is untouched.
@@ -1795,6 +2251,24 @@ mod tests {
     /// at the queue head, capped at [`MAX_DISPATCH_RETRIES`], so a flaky
     /// network cannot silently eat charged work and a broken mind cannot
     /// buy a failing turn every pass forever.
+    #[test]
+    fn an_unreachable_mind_is_told_apart_from_failed_work() {
+        for error in [
+            "OPENAI_API_KEY is not set",
+            "ollama HTTP 404: model not found",
+        ] {
+            assert!(unreachable_mind(error), "{error}");
+        }
+        // An offline (simulated) mind is a deliberate attunement, not a fault.
+        for error in [
+            "openrouter: bad json: timed out reading response",
+            "tests failed: 3",
+            "the mind \"sim\" is offline and nothing was asked",
+        ] {
+            assert!(!unreachable_mind(error), "{error}");
+        }
+    }
+
     #[test]
     fn a_transient_failure_requeues_up_to_the_cap_and_a_final_one_rests() {
         let root = std::env::temp_dir().join(format!("kaos-dispatch-retry-{}", crate::stamp()));

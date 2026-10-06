@@ -320,6 +320,32 @@ impl Catalog {
             .is_some_and(|entry| entry["paused"].as_bool().unwrap_or(false))
     }
 
+    /// The God id recorded as this multiverse's steward: the one being
+    /// Abraxas speaks to here. See [`crate::steward`], which also checks the
+    /// God still exists.
+    #[must_use]
+    pub fn steward_id(&self, multiverse: &Multiverse) -> Option<String> {
+        self.find(&multiverse.id)
+            .and_then(|entry| entry["steward"].as_str().map(str::to_string))
+            .filter(|id| !id.trim().is_empty())
+    }
+
+    /// Record (or with `None`, clear) a multiverse's steward.
+    ///
+    /// # Errors
+    ///
+    /// Returns a message when the multiverse is unknown or the catalogue
+    /// cannot be written.
+    pub fn set_steward(&mut self, multiverse: &Multiverse, god: Option<&str>) -> Result<(), String> {
+        let entry = self
+            .entries_mut()?
+            .iter_mut()
+            .find(|entry| entry["id"].as_str() == Some(multiverse.id.as_str()))
+            .ok_or_else(|| format!("no multiverse {}", multiverse.id))?;
+        entry["steward"] = god.map_or(Value::Null, |god| json!(god));
+        self.save()
+    }
+
     /// Pause a multiverse: nothing in it runs until it is resumed.
     ///
     /// # Errors

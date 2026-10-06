@@ -847,7 +847,7 @@ mod tests {
         std::fs::create_dir_all(&project).unwrap();
         std::fs::write(
             project.join(PROGRAM),
-            ";; multiverse far-shore\n;; name Far Shore\n(# universe/core)\n",
+            ";; multiverse far-shore\n;; name Far Shore\n(# pleroma/core)\n",
         )
         .unwrap();
         let read = MultiverseSource::project_at(&project).unwrap();

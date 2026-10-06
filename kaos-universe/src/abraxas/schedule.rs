@@ -54,7 +54,23 @@ pub struct Options {
     pub timeout: Option<Duration>,
 }
 
+/// Take a lock for work that must not be refused by mistake: a write, a turn.
+/// It lets an inherited descriptor settle; see [`kaos_core::processes::try_lock`].
 pub fn lock(path: &Path) -> Result<File, String> {
+    take_lock(path, kaos_core::processes::try_lock)
+}
+
+/// One attempt, never a wait: for polls on the window's frame, where a lock
+/// really held would otherwise stall drawing, and a false [`BUSY`] costs only
+/// this poll.
+pub fn lock_now(path: &Path) -> Result<File, String> {
+    take_lock(path, File::try_lock)
+}
+
+fn take_lock(
+    path: &Path,
+    take: fn(&File) -> Result<(), std::fs::TryLockError>,
+) -> Result<File, String> {
     if let Some(parent) = path.parent() {
         std::fs::create_dir_all(parent).map_err(|e| e.to_string())?;
     }
@@ -65,7 +81,10 @@ pub fn lock(path: &Path) -> Result<File, String> {
         .truncate(false)
         .open(path)
         .map_err(|e| e.to_string())?;
-    file.try_lock().map_err(|_| BUSY.to_string())?;
+    take(&file).map_err(|error| match error {
+        std::fs::TryLockError::WouldBlock => BUSY.to_string(),
+        other => other.to_string(),
+    })?;
     Ok(file)
 }
 
@@ -79,8 +98,16 @@ pub fn turn_lock(session_dir: &Path) -> Result<File, String> {
 /// the turn — opened after the one that did was closed — can show it working,
 /// stop it, and take up its answer when it lands. See [`turn_holder`].
 pub fn turn_lock_for(session_dir: &Path, result: &Path) -> Result<File, String> {
+    claim_turn(lock(&session_dir.join("abraxas.turn.lock"))?, result)
+}
+
+/// [`turn_lock`] for a poll on the window's frame; see [`lock_now`].
+pub fn turn_lock_now(session_dir: &Path) -> Result<File, String> {
+    claim_turn(lock_now(&session_dir.join("abraxas.turn.lock"))?, Path::new(""))
+}
+
+fn claim_turn(mut file: File, result: &Path) -> Result<File, String> {
     use std::io::{Seek, Write};
-    let mut file = lock(&session_dir.join("abraxas.turn.lock"))?;
     let _ = file.set_len(0);
     let _ = file.rewind();
     let _ = write!(file, "{}\n{}\n", std::process::id(), result.display());
@@ -104,6 +131,15 @@ pub struct Holder {
 #[must_use]
 pub fn turn_holder(session_dir: &Path) -> Option<Holder> {
     let path = session_dir.join("abraxas.turn.lock");
+    // An open descriptor is not necessarily a held lock. Readers and an old
+    // holder's stale note must never make an idle Abraxas appear busy.
+    let probe = OpenOptions::new().read(true).write(true).open(&path).ok()?;
+    match probe.try_lock() {
+        Ok(()) => return None,
+        Err(std::fs::TryLockError::WouldBlock) => {}
+        Err(_) => return None,
+    }
+    drop(probe);
     let note = std::fs::read_to_string(&path).unwrap_or_default();
     let mut lines = note.lines();
     let noted: Option<u32> = lines.next().and_then(|pid| pid.trim().parse().ok());
@@ -799,6 +835,17 @@ mod tests {
         assert_eq!(turn_lock(&f.dir).unwrap_err(), BUSY);
         drop(held);
         assert_eq!(turn_holder(&f.dir), None);
+    }
+
+    #[test]
+    fn an_open_but_unlocked_descriptor_is_not_an_active_turn() {
+        let f = Fixture::new();
+        let held = turn_lock_for(&f.dir, &f.dir.join("old.result")).unwrap();
+        let reader = File::open(f.dir.join("abraxas.turn.lock")).unwrap();
+        drop(held);
+        assert_eq!(turn_holder(&f.dir), None);
+        let _next = turn_lock(&f.dir).expect("a new turn can start");
+        drop(reader);
     }
 
     #[test]

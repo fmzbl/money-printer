@@ -19,16 +19,14 @@
 //! ```
 //!
 //! Everything declarative is committed; everything the Pleroma *does* lives
-//! under `state/`. A project made before the rename keeps its `.multiverse/`,
-//! which is found and read the same way. The **home root** is the old layout,
-//! unchanged, and is what anything outside a project gets.
+//! under `state/`. The **home root** is what anything outside a project gets.
 //!
 //! # Which root is active
 //!
-//! In order: a thread's [`Root::scoped`] override (tests); `KAOS_PLEROMA` (or
-//! the older `KAOS_MULTIVERSE`), naming a project directory or its `.pleroma`
-//! (or `home`, which pins the machine's own even inside a project); the
-//! nearest ancestor of the working directory that holds a manifest, the way git
+//! In order: a thread's [`Root::scoped`] override (tests); `KAOS_PLEROMA`,
+//! naming a project directory or its `.pleroma` (or `home`, which pins the
+//! machine's own even inside a project); the nearest ancestor of the working
+//! directory that holds a manifest, the way git
 //! finds `.git`; otherwise home. The answer is what [`crate::god_store`] and
 //! every default built on it read, so one decision here moves the CLI, the
 //! Demiurge (the background host), Abraxas and the visual workspace together.
@@ -38,26 +36,10 @@ use std::path::{Path, PathBuf};
 
 /// The directory a project's Pleroma lives in.
 pub const DIR: &str = ".pleroma";
-/// The name it had before, still found and still read.
-pub const LEGACY_DIR: &str = ".multiverse";
 /// Its manifest, inside [`DIR`].
 pub const MANIFEST: &str = "manifest.rebis";
 /// The environment variable that names a project root outright.
 pub const ENV: &str = "KAOS_PLEROMA";
-/// Its older spelling, still honoured.
-pub const LEGACY_ENV: &str = "KAOS_MULTIVERSE";
-
-/// The directory holding a project's Pleroma: `.pleroma/`, or a project made
-/// before the rename's `.multiverse/`.
-fn meta_of(project: &Path) -> PathBuf {
-    let legacy = project.join(LEGACY_DIR);
-    if !project.join(DIR).exists() && legacy.join(MANIFEST).is_file() {
-        legacy
-    } else {
-        project.join(DIR)
-    }
-}
-
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Root {
     /// The machine's own Pleroma, under the session store.
@@ -71,23 +53,34 @@ thread_local! {
 }
 
 impl Root {
+    /// Keep subprocesses in the selected catalogue even when their working
+    /// directory belongs to a different project (or the home catalogue).
+    #[must_use]
+    pub fn for_registry(registry: &Path) -> Self {
+        let store = crate::god_store_of(registry);
+        let project = store
+            .parent()
+            .filter(|state| state.file_name().is_some_and(|name| name == "state"))
+            .and_then(Path::parent)
+            .filter(|meta| meta.file_name().is_some_and(|name| name == DIR))
+            .and_then(Path::parent);
+        project.map_or(Self::Home, |dir| Self::Project(dir.to_path_buf()))
+    }
+
     /// The root in force for this thread.
     #[must_use]
     pub fn active() -> Self {
         if let Some(root) = OVERRIDE.with(|cell| cell.borrow().clone()) {
             return root;
         }
-        if let Some(named) = std::env::var_os(ENV)
-            .filter(|value| !value.is_empty())
-            .or_else(|| std::env::var_os(LEGACY_ENV).filter(|value| !value.is_empty()))
-        {
+        if let Some(named) = std::env::var_os(ENV).filter(|value| !value.is_empty()) {
             if named == "home" {
                 return Self::Home;
             }
             let named = PathBuf::from(named);
             let project = if named
                 .file_name()
-                .is_some_and(|name| name == DIR || name == LEGACY_DIR)
+                .is_some_and(|name| name == DIR)
             {
                 named.parent().map(Path::to_path_buf).unwrap_or(named)
             } else {
@@ -114,9 +107,7 @@ impl Root {
     pub fn find(from: &Path) -> Option<Self> {
         let mut here = Some(from);
         while let Some(dir) = here {
-            if dir.join(DIR).join(MANIFEST).is_file()
-                || dir.join(LEGACY_DIR).join(MANIFEST).is_file()
-            {
+            if dir.join(DIR).join(MANIFEST).is_file() {
                 return Some(Self::Project(dir.to_path_buf()));
             }
             here = dir.parent();
@@ -149,10 +140,10 @@ impl Root {
         }
     }
 
-    /// `.pleroma/` (or a pre-rename `.multiverse/`), for a project.
+    /// `.pleroma/`, for a project.
     #[must_use]
     pub fn meta(&self) -> Option<PathBuf> {
-        self.project().map(meta_of)
+        self.project().map(|project| project.join(DIR))
     }
 
     /// Where this root keeps what it does rather than what it declares.
@@ -162,7 +153,7 @@ impl Root {
             Self::Home => kaos_core::sessions::Store::default_store()
                 .dir()
                 .to_path_buf(),
-            Self::Project(dir) => meta_of(dir).join("state"),
+            Self::Project(dir) => dir.join(DIR).join("state"),
         }
     }
 
@@ -245,7 +236,7 @@ impl Root {
     /// be written.
     pub fn init(dir: &Path, name: &str) -> Result<Self, String> {
         let dir = absolute(dir);
-        if dir.join(DIR).join(MANIFEST).exists() || dir.join(LEGACY_DIR).join(MANIFEST).exists() {
+        if dir.join(DIR).join(MANIFEST).exists() {
             return Err(format!("{} already holds a Pleroma", dir.display()));
         }
         let meta = dir.join(DIR);
@@ -376,6 +367,22 @@ mod scaffold {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn registry_location_pins_home_or_project_independently_of_working_directory() {
+        for suffix in ["", "pm-lab", "pm-lab/universes/research"] {
+            assert_eq!(
+                Root::for_registry(&Path::new("/tmp/sessions/god/.universe").join(suffix)),
+                Root::Home
+            );
+            assert_eq!(
+                Root::for_registry(
+                    &Path::new("/tmp/project/.pleroma/state/god/.universe").join(suffix)
+                ),
+                Root::Project(PathBuf::from("/tmp/project"))
+            );
+        }
+    }
 
     #[test]
     fn a_project_is_found_from_below_and_its_state_stays_inside_it() {

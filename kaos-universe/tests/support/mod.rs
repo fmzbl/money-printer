@@ -251,10 +251,6 @@ impl Drop for World {
 pub fn bundled_macros() -> Vec<(String, String, Vec<String>)> {
     let mut all = Vec::new();
     for (module, source) in kaos_universe::library::MODULES {
-        // The old names are aliases the guide deliberately does not teach.
-        if module == "pleroma/legacy" {
-            continue;
-        }
         for line in source.lines() {
             let Some(rest) = line.trim().strip_prefix("(~ ") else {
                 continue;

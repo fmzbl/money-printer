@@ -560,7 +560,7 @@ fn definitions(source: &str) -> String {
 /// The one evaluation every plan, sub-plan and test goes through.
 ///
 /// The framework is always in scope. A ritual is a declaration of what should
-/// exist; making its author also remember `(# multiverse/team)` turned every
+/// exist; making its author also remember `(# pleroma/hierarchies)` turned every
 /// forgotten import into "undefined macro" — the most common way a
 /// model-written ritual failed. Importing a module twice is free.
 fn evaluate(
@@ -622,7 +622,7 @@ fn evaluate(
         }
         _ => {}
     };
-    let result = rebis_lang::orchestrate_with_inlet(
+    let result = image_for(&officiant.universe).run_with_inlet(
         &expression,
         &mut rebis_lang::Record::from_texts::<&str>(&[]),
         &host,
@@ -647,6 +647,37 @@ fn evaluate(
         }
     }
     (planner.into_inner(), result)
+}
+
+/// The live image a universe's rituals run in.
+///
+/// Module names resolve per universe (`rituals/x`, a project's own modules),
+/// so each universe and project root gets its own image. Inside it the
+/// framework is compiled once per process and recompiled only when a module's
+/// fingerprint changes, so editing a `.pleroma` module or a written ritual
+/// takes effect on the next cast with no restart, and planning a ritual costs
+/// tens of microseconds rather than tens of milliseconds.
+pub fn image_for(universe: &Universe) -> std::sync::Arc<rebis_lang::Image> {
+    use std::collections::HashMap;
+    use std::sync::{Arc, Mutex, OnceLock};
+    static IMAGES: OnceLock<Mutex<HashMap<String, Arc<rebis_lang::Image>>>> = OnceLock::new();
+    let key = format!(
+        "{}\u{0}{}",
+        universe.root.display(),
+        crate::root::Root::active()
+            .project()
+            .map(|p| p.display().to_string())
+            .unwrap_or_default()
+    );
+    let images = IMAGES.get_or_init(|| Mutex::new(HashMap::new()));
+    let mut images = images
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    Arc::clone(
+        images
+            .entry(key)
+            .or_insert_with(|| Arc::new(rebis_lang::Image::new())),
+    )
 }
 
 /// What an attempt inside `(%? …)` is restored to when it is rescued: the
@@ -1863,10 +1894,8 @@ impl Host<'_> {
                 // being will carry, so nothing the Universe grows is anonymous.
                 let name = match fields.get("name") {
                     n if !n.trim().is_empty() => n,
-                    // The name a rite without one gets. Every being the
-                    // Universe grows is named, by itself, in the house style
-                    // the framework already writes in — never "God", never a
-                    // placeholder. The answer is where a ritual reads it from.
+                    // Describe the assignment when no name was supplied.
+                    // The returned name remains addressable by later rites.
                     _ => naming::agent(&fields.get("domain"), &fields.get("role")),
                 };
                 let under = fields.get("under");
@@ -2151,7 +2180,7 @@ impl Host<'_> {
                 // repeat forever.
                 let name = match fields.get("name") {
                     n if !n.trim().is_empty() => n,
-                    _ => naming::god(),
+                    _ => naming::god_for(&fields.get("objective")),
                 };
                 // An empty objective is a God woken with nothing to do — the
                 // state a fresh workspace is already in, and what a
@@ -2442,7 +2471,7 @@ impl Host<'_> {
                 Ok(name)
             }
             "create" => {
-                // An unnamed universe is named a world's name, not "universe".
+                // Without a purpose, give the new work area a plain role name.
                 let name = match fields.get("name") {
                     n if !n.trim().is_empty() => n,
                     _ => naming::universe(),
@@ -2690,6 +2719,47 @@ mod tests {
         path
     }
 
+    #[test]
+    fn live_images_reuse_checks_and_refresh_edited_ritual_modules() {
+        let (root, registry, universe) = world("live-image", &[("God", 0)]);
+        let cosmos = Cosmos::read_in(&root.join("store"), &registry);
+        let officiant = Officiant {
+            registry: &registry,
+            cosmos: &cosmos,
+            universe: universe.clone(),
+            god: "a1b2".into(),
+            by: "test".into(),
+        };
+        crate::library::save(
+            &universe,
+            "shared",
+            r#"(~ probe () (emanate "Ana" "first objective"))"#,
+        )
+        .unwrap();
+        let source = "((# rituals/shared) (probe))";
+        let first = plan(source, &officiant).unwrap();
+        let image = image_for(&universe);
+        let stats = image.stats();
+        let warm = plan(source, &officiant).unwrap();
+        assert_eq!(first.describe(), warm.describe());
+        assert_eq!(image.stats().modules_compiled, stats.modules_compiled);
+        assert!(image.stats().checks_reused > stats.checks_reused);
+        crate::library::save(
+            &universe,
+            "shared",
+            r#"(~ probe () (emanate "Bo" "revised objective, freshly compiled"))"#,
+        )
+        .unwrap();
+        let edited = plan(source, &officiant).unwrap();
+        assert!(edited.describe().contains("Bo"), "{}", edited.describe());
+        assert!(image.stats().modules_compiled > stats.modules_compiled);
+        assert!(std::sync::Arc::ptr_eq(&image, &image_for(&universe)));
+        let (other_root, _, other) = world("live-image-other", &[("God", 0)]);
+        assert!(!std::sync::Arc::ptr_eq(&image, &image_for(&other)));
+        std::fs::remove_dir_all(root).unwrap();
+        std::fs::remove_dir_all(other_root).unwrap();
+    }
+
     /// A God on disk, exactly as the visual workspace writes one.
     fn write_god(store: &std::path::Path, id: &str, beings: &[(&str, u64)]) {
         let agents: Vec<Value> = beings
@@ -2779,7 +2849,7 @@ mod tests {
             by: "test".into(),
         };
         let casting = plan(
-            "((constitution)\n (in-god (pantheon \"Ledger\" \"Make billing trustworthy.\")\n   (guardian \"Warden\" \"900\" \"tested\" \"Ship tests.\")))",
+            "((constitution)\n (in-archon (pantheon \"Ledger\" \"Make billing trustworthy.\")\n   (guardian \"Warden\" \"900\" \"tested\" \"Ship tests.\")))",
             &officiant,
         )
         .unwrap();
@@ -2851,17 +2921,13 @@ mod tests {
             mismatch.contains("type mismatch") && mismatch.contains("Angel"),
             "{mismatch}"
         );
-        // The old words are checked the same way.
-        let old = plan(
-            "((keep-watch (decree \"tested\" \"Ship tests.\") \"600\" \"Check.\"))",
-            &officiant,
-        )
-        .unwrap_err();
-        assert!(old.contains("type mismatch"), "{old}");
+        // Removed aliases fail clearly rather than changing their meaning.
+        let old = plan("((keep-watch \"Warden\" \"600\" \"Check.\"))", &officiant).unwrap_err();
+        assert!(old.contains("undefined macro `keep-watch`"), "{old}");
 
         // `the` performs a rite argument once, however often it is used.
         let covenant = plan(
-            "((covenant (summon \"Lead\" \"Lead.\") (summon \"Deputy\" \"Assist.\") \"Share on-call.\"))",
+            "((covenant (emanate \"Lead\" \"Lead.\") (emanate \"Deputy\" \"Assist.\") \"Share on-call.\"))",
             &officiant,
         )
         .unwrap();
@@ -2873,7 +2939,7 @@ mod tests {
         );
 
         // Recursion over names, and a gate that reads the plan.
-        let team = plan("((team-of \"Triage.\" \"Ana\" \"Bo\" \"Cy\") (once \"Ana\" (summon \"Ana\" \"again\")))", &officiant).unwrap();
+        let team = plan("((choir \"Triage.\" \"Ana\" \"Bo\" \"Cy\") (once \"Ana\" (emanate \"Ana\" \"again\")))", &officiant).unwrap();
         assert_eq!(
             kinds(&team),
             ["invoke", "invoke", "invoke"],
@@ -2906,13 +2972,13 @@ mod tests {
             fewest.describe()
         );
         let fallback = plan(
-            "((first-that-plans '(charge \"Nobody\" \"hi\") '(charge \"Scout\" \"hi\")))",
+            "((first-that-plans '(command \"Nobody\" \"hi\") '(command \"Scout\" \"hi\")))",
             &officiant,
         )
         .unwrap();
         assert!(matches!(&fallback.rites[0], Rite::Charge { being, .. } if being == "Scout"));
         let safe = plan(
-            "((first-reversible '(banish \"Scout\") '(charge \"Scout\" \"Stand down.\")))",
+            "((first-reversible '(cast-down \"Scout\") '(command \"Scout\" \"Stand down.\")))",
             &officiant,
         )
         .unwrap();
@@ -2922,7 +2988,7 @@ mod tests {
         let over = plan("((bounded \"3\" (crew \"Tiny\" \"small\")))", &officiant).unwrap_err();
         assert!(over.contains("bounded to 3"), "{over}");
         let destructive = plan(
-            "((reversibly ((charge \"Scout\" \"Last task.\") (banish \"Scout\"))))",
+            "((reversibly ((command \"Scout\" \"Last task.\") (cast-down \"Scout\"))))",
             &officiant,
         )
         .unwrap_err();
@@ -2945,7 +3011,7 @@ mod tests {
             "((# pleroma/test)\n\
               (test \"a crew\" '(crew \"Ledger\" \"x\") '((expect-rites \"found\" \"1\") (expect-at-most \"4\") (expect-reversible) (expect-being \"Builder\")))\n\
               (test \"wrong on purpose\" '(crew \"Ledger\" \"x\") '((expect-rites \"found\" \"2\") (expect-law \"nope\")))\n\
-              (test \"a refusal\" '(bind \"a1b2/God\" \"Nobody\") '((expect-refusal \"does not say which Archon\"))))",
+              (test \"a refusal\" '(yoke \"a1b2/God\" \"Nobody\") '((expect-refusal \"does not say which Archon\"))))",
             &officiant,
         )
         .unwrap();
@@ -2985,14 +3051,14 @@ mod tests {
         let error = plan("\"Write me a nice ritual.\"", &officiant).unwrap_err();
         assert!(error.contains("fires no models"), "{error}");
         assert!(
-            plan("((charge \"Nobody\" \"hi\"))", &officiant)
+            plan("((command \"Nobody\" \"hi\"))", &officiant)
                 .unwrap_err()
                 .contains("Nobody"),
             "a rite addressed to nobody is refused before anything is applied"
         );
         assert!(
             plan(
-                "((summon \"Nobody\" \"work\") (charge \"Nobody\" \"hi\"))",
+                "((emanate \"Nobody\" \"work\") (command \"Nobody\" \"hi\"))",
                 &officiant
             )
             .is_ok(),
@@ -3000,21 +3066,21 @@ mod tests {
         );
         assert!(
             plan(
-                "((summon-under \"Nobody\" \"Docker\" \"work\"))",
+                "((emanate-under \"Nobody\" \"Docker\" \"work\"))",
                 &officiant
             )
             .unwrap_err()
             .contains("Nobody"),
             "a lord nothing answers to is refused at planning, not by the God"
         );
-        let under_god = plan("((summon-under \"a1b2\" \"Docker\" \"work\"))", &officiant).unwrap();
+        let under_god = plan("((emanate-under \"a1b2\" \"Docker\" \"work\"))", &officiant).unwrap();
         assert!(
             matches!(&under_god.rites[0], Rite::Invoke { under, .. } if under.is_empty()),
             "naming the God as lord puts the being directly under it"
         );
-        let resumed = plan("((resume \"Scribe\"))", &officiant).unwrap();
+        let resumed = plan("((raise \"Scribe\"))", &officiant).unwrap();
         assert!(matches!(&resumed.rites[0], Rite::Resume { being, .. } if being == "Scribe"));
-        assert!(plan("((resume \"Nobody\"))", &officiant)
+        assert!(plan("((raise \"Nobody\"))", &officiant)
             .unwrap_err()
             .contains("Nobody"));
 
@@ -3022,7 +3088,7 @@ mod tests {
         let ordained = plan("((ordain \"quiet\" \"Report only failures.\"))", &officiant).unwrap();
         assert!(matches!(&ordained.rites[0], Rite::Decree { law, .. } if law.god == "a1b2"));
         let founded = plan(
-            "((in-god (found \"Fresh\" \"x\") (ordain \"quiet\" \"Report only failures.\")))",
+            "((in-archon (enthrone \"Fresh\" \"x\") (ordain \"quiet\" \"Report only failures.\")))",
             &officiant,
         )
         .unwrap();
@@ -3037,7 +3103,7 @@ mod tests {
         assert!(plan("((decree \"x\" \"y\") (repeal \"x\"))", &officiant).is_ok());
 
         let granted = plan(
-            "((grant-hints \"3\" \"20\") (grant-hints-from \"2\" \"9\" \"openrouter:oracle\") (bestow-hints \"5\" \"8\") (withhold-god-hints))",
+            "((grant-sophia \"3\" \"20\") (grant-sophia-from \"2\" \"9\" \"openrouter:oracle\") (bestow-sophia \"5\" \"8\") (withhold-archon-sophia))",
             &officiant,
         )
         .unwrap();
@@ -3046,19 +3112,19 @@ mod tests {
             if grant.shots == 3 && grant.every == 20 && grant.god.is_empty() && grant.oracle.is_empty()));
         assert!(matches!(&granted.rites[2], Rite::Grant { grant, .. } if grant.god == "a1b2"));
         assert!(matches!(&granted.rites[3], Rite::Withhold { god, .. } if god == "a1b2"));
-        assert!(plan("((grant-hints \"0\" \"20\"))", &officiant).is_err());
+        assert!(plan("((grant-sophia \"0\" \"20\"))", &officiant).is_err());
 
         let razing = plan(
-            "((erase \"Scribe\") (unmake \"a1b2\") (forget \".\"))",
+            "((annihilate \"Scribe\") (dethrone \"a1b2\") (forget \".\"))",
             &officiant,
         )
         .unwrap();
         assert_eq!(razing.rites.len(), 3, "{}", razing.describe());
         assert!(razing.destructive());
-        assert!(plan("((erase \"Nobody\"))", &officiant).is_err());
+        assert!(plan("((annihilate \"Nobody\"))", &officiant).is_err());
 
         let attuned = plan(
-            "((attune \"Scribe\" \"claude:opus\") (attune \".\" \"ollama:qwen3\"))",
+            "((ensoul \"Scribe\" \"claude:opus\") (ensoul \".\" \"ollama:qwen3\"))",
             &officiant,
         )
         .unwrap();
@@ -3067,6 +3133,42 @@ mod tests {
         );
         assert!(matches!(&attuned.rites[1], Rite::Attune { being, .. } if being == "0"));
         std::fs::remove_dir_all(&root).ok();
+    }
+
+    #[test]
+    fn omitted_names_describe_work_and_can_be_addressed_later_in_the_plan() {
+        let (root, registry, universe) = world("purpose-names", &[("God", 0)]);
+        let cosmos = Cosmos::read_in(&root.join("store"), &registry);
+        let officiant = Officiant {
+            registry: &registry,
+            cosmos: &cosmos,
+            universe,
+            god: "a1b2".into(),
+            by: "test".into(),
+        };
+        let casting = plan(
+            r#"((in-archon (enthrone "" "Coordinate software delivery")
+            (= worker (emanate "" "Review API changes") (command worker "Begin"))))"#,
+            &officiant,
+        )
+        .unwrap();
+        let Rite::Found {
+            name, objective, ..
+        } = &casting.rites[0]
+        else {
+            panic!("{}", casting.describe());
+        };
+        assert!(name.starts_with("Coordinate software delivery-"));
+        assert_eq!(objective, "Coordinate software delivery");
+        let Rite::Invoke { name, .. } = &casting.rites[1] else {
+            panic!("{}", casting.describe());
+        };
+        assert!(name.starts_with("Review API changes-"));
+        assert!(name_like(name));
+        assert!(matches!(&casting.rites[2], Rite::Charge { being, .. } if being == name));
+        let named = plan(r#"((emanate "Hermes" "Review API changes"))"#, &officiant).unwrap();
+        assert!(matches!(&named.rites[0], Rite::Invoke { name, .. } if name == "Hermes"));
+        std::fs::remove_dir_all(root).unwrap();
     }
 
     #[test]
@@ -3115,7 +3217,7 @@ mod tests {
             by: "test".into(),
         };
         let same = plan(
-            "((summon \"Builder\" \"Build.\") (keep-watch \"Builder\" \"600\" \"Check.\") (bind \"Builder\" \"Reviewer\") (decree \"tested\" \"Ship tests.\"))",
+            "((emanate \"Builder\" \"Build.\") (set-watch \"Builder\" \"600\" \"Check.\") (yoke \"Builder\" \"Reviewer\") (decree \"tested\" \"Ship tests.\"))",
             &officiant,
         )
         .unwrap();
@@ -3125,7 +3227,7 @@ mod tests {
             same.describe()
         );
         let drifted = plan(
-            "((summon \"Builder\" \"Build faster.\") (decree \"tested\" \"Ship more tests.\"))",
+            "((emanate \"Builder\" \"Build faster.\") (decree \"tested\" \"Ship more tests.\"))",
             &officiant,
         )
         .unwrap();
@@ -3159,7 +3261,8 @@ mod tests {
             by: "genesis".into(),
         };
 
-        let rite = "((# universe/core) (found \"Coordinator\" \"Collapse the duplicated work.\"))";
+        let rite =
+            "((# pleroma/core) (enthrone \"Coordinator\" \"Collapse the duplicated work.\"))";
         // A God of that name already lives here: nothing is founded, and
         // nothing is charged either — its objective was given when it was made.
         let again = plan(rite, &officiant).unwrap();
@@ -3176,7 +3279,7 @@ mod tests {
             registry: &registry,
         };
         let fresh = plan(
-            "((# universe/core) (found \"Coordinator\" \"Collapse the duplicated work.\"))",
+            "((# pleroma/core) (enthrone \"Coordinator\" \"Collapse the duplicated work.\"))",
             &elsewhere,
         )
         .unwrap();
@@ -3189,7 +3292,7 @@ mod tests {
         // And a ritual that founds a God and then works on it still reaches it,
         // whether it is written twice in one plan or addressed by its name.
         let twice = plan(
-            "((# universe/core) (found \"Ledger\" \"Keep the books.\") (found \"Ledger\" \"Keep the books.\") (summon-under \"Ledger\" \"Clerk\" \"Write it down\"))",
+            "((# pleroma/core) (enthrone \"Ledger\" \"Keep the books.\") (enthrone \"Ledger\" \"Keep the books.\") (emanate-under \"Ledger\" \"Clerk\" \"Write it down\"))",
             &elsewhere,
         )
         .unwrap();
@@ -3223,7 +3326,7 @@ mod tests {
             god: String::new(),
             by: "genesis".into(),
         };
-        let source = "((# universe/genesis) (seeded-universe))";
+        let source = "((# pleroma/emanation) (seeded-aeon))";
         let casting = plan(source, &officiant).unwrap();
         assert_eq!(
             casting.rites.len(),

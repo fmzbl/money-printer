@@ -186,7 +186,7 @@ impl Scope {
         let mut words = argv.iter();
         while let Some(word) = words.next() {
             match word.as_str() {
-                "--mv" | "--multiverse" => scope.multiverse = words.next().cloned(),
+                "--mv" => scope.multiverse = words.next().cloned(),
                 "--in" | "--universe" => scope.universe = words.next().cloned(),
                 // Present means parallel; absent means the scheduler. The word
                 // itself carries no value, so a scope read back from any argv
@@ -413,31 +413,37 @@ impl Background<'_> {
     /// Apply a rite straight to a closed God's workspace, or `None` when it is
     /// not one of the lifecycle rites this host can perform.
     fn write_through(&self, root: &Path, rite: &Rite) -> Option<Result<String, String>> {
-        match rite {
-            Rite::Invoke {
-                name,
-                role,
-                under,
-                model,
-                domain,
-                ..
-            } => Some(crate::workspace::invoke(
-                root, name, role, under, model, domain,
-            )),
-            Rite::Charge { being, message, .. } => {
-                Some(crate::workspace::charge(root, being, message))
-            }
-            Rite::Bind { a, b, .. } => Some(crate::workspace::bind(root, a, b)),
-            Rite::Consecrate { being, vigil, .. } => Some(crate::workspace::consecrate(
-                root,
-                being,
-                vigil.every,
-                &vigil.charge,
-            )),
-            Rite::Attune { being, model, .. } => Some(crate::workspace::attune(root, being, model)),
-            Rite::Resume { being, .. } => Some(crate::workspace::resume(root, being)),
-            _ => None,
+        write_through(root, rite)
+    }
+}
+
+/// Apply a rite straight to a God's workspace whose lock the caller holds, or
+/// `None` when it is not one of the lifecycle rites a host can perform.
+pub(crate) fn write_through(root: &Path, rite: &Rite) -> Option<Result<String, String>> {
+    match rite {
+        Rite::Invoke {
+            name,
+            role,
+            under,
+            model,
+            domain,
+            ..
+        } => Some(crate::workspace::invoke(
+            root, name, role, under, model, domain,
+        )),
+        Rite::Charge { being, message, .. } => {
+            Some(crate::workspace::charge(root, being, message))
         }
+        Rite::Bind { a, b, .. } => Some(crate::workspace::bind(root, a, b)),
+        Rite::Consecrate { being, vigil, .. } => Some(crate::workspace::consecrate(
+            root,
+            being,
+            vigil.every,
+            &vigil.charge,
+        )),
+        Rite::Attune { being, model, .. } => Some(crate::workspace::attune(root, being, model)),
+        Rite::Resume { being, .. } => Some(crate::workspace::resume(root, being)),
+        _ => None,
     }
 }
 
@@ -1098,7 +1104,7 @@ pub fn hold(store: &Path, scope: &Scope) -> Result<std::fs::File, String> {
         .truncate(false)
         .open(directory.join(format!("{}.lock", lock_name(scope))))
         .map_err(|e| e.to_string())?;
-    file.try_lock().map_err(|_| {
+    kaos_core::processes::try_lock(&file).map_err(|_| {
         format!(
             "a background host is already running for {}",
             scope.describe()
@@ -1168,6 +1174,9 @@ pub fn serve(
     ));
     let mut genesis_at: Option<Instant> = None;
     loop {
+        // Read before the pass, so a wake that lands during it (a rite applied,
+        // a worker's report waking its manager) starts the next pass at once.
+        let seen = std::fs::read_to_string(wake_path(store)).unwrap_or_default();
         let genesis =
             genesis_at.is_none_or(|last| last.elapsed() >= Duration::from_secs(GENESIS_EVERY));
         if genesis {
@@ -1185,7 +1194,40 @@ pub fn serve(
             }
             Err(error) => say(&format!("the host could not read the multiverse: {error}")),
         }
-        std::thread::sleep(every);
+        rest(store, every, &seen);
+    }
+}
+
+/// Where an apply tells a sleeping host that there is work.
+pub(crate) fn wake_path(store: &Path) -> PathBuf {
+    crate::universe_dir_in(store).join("hosts").join("wake")
+}
+
+/// Wake the host tending `store` so accepted rites start now, not after its
+/// sleep. A host that is not running loses nothing: the next one reads the
+/// same queues.
+pub fn wake(store: &Path) {
+    let path = wake_path(store);
+    if let Some(parent) = path.parent() {
+        let _ = std::fs::create_dir_all(parent);
+    }
+    let _ = std::fs::write(path, crate::stamp().to_string());
+}
+
+/// Sleep between passes, ending early when [`wake`] is called.
+///
+/// The sleep was unconditional, so a rite applied just after a pass waited
+/// the whole interval before its charge was even looked at. Polled rather than
+/// watched: a stat every quarter second is nothing beside a model turn, and
+/// it needs no platform API.
+fn rest(store: &Path, every: Duration, seen: &str) {
+    let path = wake_path(store);
+    let began = Instant::now();
+    while began.elapsed() < every {
+        if std::fs::read_to_string(&path).unwrap_or_default() != seen {
+            return;
+        }
+        std::thread::sleep(Duration::from_millis(250).min(every));
     }
 }
 

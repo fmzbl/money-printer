@@ -87,6 +87,26 @@
   (~ yoke (a b)
     ($ "⟦bind\n::a\n" a "\n::b\n" b "\n⟧"))
 
+  ; (introduce to about) — tell `to` that it may reach `about` directly. Either
+  ; may live in any Archon; names are written Archon/Angel.
+  (_ introduce ([Introduce] Angel Angel) Angel)
+  (~ introduce (to about)
+    ($ "⟦charge\n::being\n" to "\n::message\nLINKED: you may reach " about " directly whenever your work concerns it, with bash: kaos pleroma send '" about "' 'your message' --from '" to "'. Hand it findings it can use and ask it for what only it knows; replies come as later turns. Answer this introduction with nothing.\n⟧"))
+
+  ; (link a b) — two Angels of any Archons, introduced both ways so each can
+  ; reach the other. Unlike a yoke it crosses Archons and Aeons.
+  (_ link ([Link] Angel Angel) Angel)
+  (~ link (a b) ((introduce a b) (introduce b a)))
+
+  ; (steward archon) — make `archon` the one being Abraxas speaks to in this
+  ; Pleroma. Its Power takes every other Archon's reports, charges them, links
+  ; them and founds what the work needs; Abraxas charges only it. `archon` may
+  ; be a rite: (steward (enthrone "Steward" "Run this Pleroma.")).
+  (_ steward ([Steward] Archon) Seal)
+  (~ steward (archon)
+    '(= lord ,archon
+       ($ "⟦remember\n::subject\n" lord "\n::verb\nstewards\n::object\npleroma\n::text\n" lord " is this Pleroma's steward: Abraxas speaks only to it, and every other Archon reports to it.\n⟧")))
+
   ; (set-watch angel seconds vigil) — make an Angel a watcher at its gate:
   ; whenever it has been idle for `seconds` it is asked `vigil` again, and
   ; answering exactly `nothing` does not wake its lord.

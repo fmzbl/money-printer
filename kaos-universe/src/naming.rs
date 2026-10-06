@@ -1,140 +1,145 @@
-//! Generated names: every universe, God and being gets a real one.
-//!
-//! A multiverse of things called "God", "Untitled God" and "Universe 3" is a
-//! registry nobody can read. Every surface that creates something without
-//! being given a name asks this module for one, and the names it hands out
-//! are proper nouns in the house style the framework already writes in — a
-//! God named `Ledger`, a universe named `Vespera`, a being named for the
-//! craft it was summoned to do.
-//!
-//! Two guarantees matter. Names handed out *live* (a stamp suffix) are unique
-//! enough that two Gods founded in the same millisecond do not converge into
-//! one; names handed out *deterministically* from an id ([`for_id`]) are
-//! stable, so a workspace that predates naming reads back as the same name
-//! every time instead of an anonymous "Untitled".
+//! Generated names describe the work, without an extra model call.
+//! Explicit names are kept by the callers. When no task is available, use a
+//! plain role and a short identifier; never invent a domain or responsibility.
 
 use crate::stamp;
 
-/// Worlds a ritual might open, in the register of the framework.
-const UNIVERSES: [&str; 16] = [
-    "Aethera", "Nyxos", "Vespera", "Aurelia", "Thalassa", "Zephyra", "Erebia", "Solmara",
-    "Okeanos", "Astraea", "Elysion", "Hyperion", "Borealis", "Eosphora", "Umbriel", "Khaion",
-];
+/// Shared by the conversational and ritual-writing Abraxas prompts.
+pub(crate) const GUIDANCE: &str = "GENERATED NAMES: Give new multiverses, universes, Gods, managers, workers, laws and programs short, concrete names describing their purpose or responsibility. Prefer 2–4 words, for example Kaos Development, API Testing, Release Coordinator, Deployment Monitor or Invoice Reconciliation. A person should understand the work from the name alone. Avoid mythological names, invented compounds, poetic metaphors and generic labels when the purpose is known. Honour names the user supplies and use existing names and IDs when addressing existing work.\n";
 
-/// Multiverses: the things above worlds, named grander.
-const MULTIVERSES: [&str; 12] = [
-    "Pleroma",
-    "Ouroboros",
-    "Ginnungagap",
-    "Brahmanda",
-    "Taiji",
-    "Ananke",
-    "Yggdrasil",
-    "Tiamat",
-    "Nun",
-    "Ain-Soph",
-    "Monade",
-    "Tirnanog",
-];
-
-/// Gods: the managers of work, named as deities and personifications are.
-const GODS: [&str; 20] = [
-    "Mnemosyne",
-    "Hermes",
-    "Hestia",
-    "Janus",
-    "Veritas",
-    "Aion",
-    "Nemesis",
-    "Eunomia",
-    "Iris",
-    "Selene",
-    "Helios",
-    "Themis",
-    "Aether",
-    "Nyx",
-    "Terminus",
-    "Minerva",
-    "Vesta",
-    "Harpocrates",
-    "Eiresione",
-    "Kairos",
-];
-
-/// Beings: the workers, named for mythic craft — builders, messengers,
-/// keepers of records — which is what a worker is.
-const WORKERS: [&str; 18] = [
-    "Daedalos",
-    "Hephaistos",
-    "Argos",
-    "Talos",
-    "Kalliope",
-    "Klio",
-    "Ourania",
-    "Brontes",
-    "Steropes",
-    "Arachne",
-    "Ictinus",
-    "Kallikrates",
-    "Phidias",
-    "Euclid",
-    "Herodot",
-    "Pindar",
-    "Sappho",
-    "Ikaros",
-];
-
-/// A fresh universe name: a world, made distinct by the moment it was asked
-/// for. The registry still refuses an id collision on its own; the suffix
-/// keeps two universes opened in the same tick from sharing a name and
-/// reading as one.
 #[must_use]
 pub fn universe() -> String {
-    fresh(UNIVERSES[(stamp() as usize) % UNIVERSES.len()])
+    fresh("Work area")
 }
 
-/// A fresh multiverse name.
 #[must_use]
 pub fn multiverse() -> String {
-    fresh(MULTIVERSES[(stamp() as usize) % MULTIVERSES.len()])
+    fresh("Work collection")
 }
 
-/// A fresh God name: what a founding with no name of its own is called.
 #[must_use]
 pub fn god() -> String {
-    fresh(GODS[(stamp() as usize) % GODS.len()])
+    god_for("")
 }
 
-/// A fresh being name, for the `role` it will hold and the `task` it was
-/// summoned to. Managers are named as Gods are; workers as craftfolk are.
+/// The objective is available when a ritual founds a new workspace.
+#[must_use]
+pub fn god_for(objective: &str) -> String {
+    fresh(&purpose(objective, "Work coordinator"))
+}
+
 #[must_use]
 pub fn agent(task: &str, role: &str) -> String {
-    let _ = task;
-    let list: &[&str] = if role == "manager" { &GODS } else { &WORKERS };
-    fresh(list[(stamp() as usize) % list.len()])
+    if role == "program" {
+        // Its task is executable Rebis, not a prose description.
+        return fresh("Rebis automation");
+    }
+    fresh(&purpose(
+        task,
+        if role == "manager" {
+            "Team manager"
+        } else {
+            "Task worker"
+        },
+    ))
 }
 
-/// The name a God with no recorded name reads back as, derived from its id.
-///
-/// Deterministic on purpose: a God created before names were generated must
-/// show the same name in every listing, in every window, on every tick — an
-/// anonymous thing with a different name each time would be worse than one
-/// with a fixed invented one.
+/// A stable, recognizable fallback for an older workspace with no saved name.
 #[must_use]
 pub fn for_id(id: &str) -> String {
-    let seed = id.bytes().fold(0xcbf2_9ce4_8422_2325_u64, |hash, byte| {
-        (hash ^ u64::from(byte)).wrapping_mul(0x0100_0000_01b3)
-    });
-    GODS[(seed % GODS.len() as u64) as usize].to_string()
+    let identifier: String = id
+        .chars()
+        .filter(|c| c.is_alphanumeric())
+        .take(20)
+        .collect();
+    if identifier.is_empty() {
+        "Work coordinator".into()
+    } else {
+        format!("Coordinator-{identifier}")
+    }
 }
 
-/// `Vespera` → `Vespera-1a2b`: the same name with a short stamp and a count,
-/// so two things named in the same millisecond stay distinct. Convergence is
-/// for names a person chose, never for two things named in one breath.
+/// Keep a brief task readable and usable as a Rebis name. Three content words
+/// fit the planner's literal-name grammar; separators in paths cannot become
+/// God/agent addressing delimiters. This is a fallback, not a semantic summary.
+fn purpose(text: &str, fallback: &str) -> String {
+    let mut line = text
+        .lines()
+        .map(str::trim)
+        .find(|s| !s.is_empty())
+        .unwrap_or("")
+        .trim_start_matches(['#', '*', '-', ' ']);
+    loop {
+        let prefix = [
+            "your task is to ",
+            "your task: ",
+            "objective: ",
+            "task: ",
+            "please ",
+            "you should ",
+            "you need to ",
+        ]
+        .into_iter()
+        .find(|prefix| {
+            line.get(..prefix.len())
+                .is_some_and(|start| start.eq_ignore_ascii_case(prefix))
+        });
+        match prefix {
+            Some(prefix) => line = line[prefix.len()..].trim_start(),
+            None => break,
+        }
+    }
+    let mut result = String::new();
+    for word in line
+        .split(|c: char| !c.is_alphanumeric() && c != '-' && c != '_')
+        .filter(|s| !s.is_empty())
+        .filter(|s| {
+            !matches!(
+                s.to_lowercase().as_str(),
+                "the"
+                    | "a"
+                    | "an"
+                    | "to"
+                    | "of"
+                    | "for"
+                    | "and"
+                    | "in"
+                    | "on"
+                    | "with"
+                    | "this"
+                    | "that"
+                    | "our"
+                    | "your"
+            )
+        })
+        .take(3)
+    {
+        if !result.is_empty() {
+            result.push(' ');
+        }
+        result.push_str(word);
+    }
+    if result.is_empty() {
+        return fallback.into();
+    }
+    let mut chars = result.chars();
+    match chars.next() {
+        Some(first) => first.to_uppercase().collect::<String>() + chars.as_str(),
+        None => fallback.into(),
+    }
+}
+
 fn fresh(base: &str) -> String {
     static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
     let n = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-    format!("{base}-{:x}{:x}", stamp() % 0xffff, n % 0xf)
+    // Do not wrap the counter: bursts of unnamed creations must stay distinct.
+    let suffix = format!("-{:x}-{n:x}", stamp() % 0xffff);
+    let limit = 48usize.saturating_sub(suffix.len());
+    let mut end = base.len().min(limit);
+    while !base.is_char_boundary(end) {
+        end -= 1;
+    }
+    format!("{}{suffix}", base[..end].trim_end())
 }
 
 #[cfg(test)]
@@ -142,29 +147,39 @@ mod tests {
     use super::*;
 
     #[test]
-    fn names_are_proper_distinct_and_deterministic_where_they_must_be() {
-        for name in [
-            universe(),
-            multiverse(),
-            god(),
-            agent("count", "worker"),
-            agent("rule", "manager"),
+    fn names_describe_the_supplied_work_or_the_known_role() {
+        assert!(agent("Please review the API changes", "worker").starts_with("Review API changes-"));
+        assert!(agent("Objective: monitor deployment health", "manager")
+            .starts_with("Monitor deployment health-"));
+        assert!(
+            god_for("Coordinate software delivery").starts_with("Coordinate software delivery-")
+        );
+        assert!(
+            agent("((command \"secret\" \"body\"))", "program").starts_with("Rebis automation-")
+        );
+        assert!(agent("", "manager").starts_with("Team manager-"));
+        assert!(agent("", "worker").starts_with("Task worker-"));
+        assert!(universe().starts_with("Work area-"));
+        assert!(multiverse().starts_with("Work collection-"));
+        assert!(god().starts_with("Work coordinator-"));
+    }
+
+    #[test]
+    fn generated_names_are_addressable_bounded_and_distinct_in_bursts() {
+        for task in [
+            "Fix /api/v1 errors\nThen run tests",
+            "🦀 修复部署验证",
+            &"超長任务".repeat(80),
         ] {
-            assert!(!name.is_empty());
-            assert!(
-                !name.eq_ignore_ascii_case("god")
-                    && !name.eq_ignore_ascii_case("untitled")
-                    && !name.contains("Untitled"),
-                "{name} is a placeholder, not a name"
-            );
+            let name = agent(task, "worker");
+            assert!(name.len() <= 48, "{name}");
+            assert!(!name.contains(['/', '\n', '\r', ':']));
+            assert!(name.split_whitespace().count() <= 3);
         }
-        // Two asks in a row always differ — convergence is for names a person
-        // chose, never for two things named in one breath.
-        let first = god();
-        let second = god();
-        assert_ne!(first, second, "the suffix keeps same-tick names apart");
-        // A legacy id reads back as the same invented name every time.
-        assert_eq!(for_id("a1b2c3"), for_id("a1b2c3"));
+        let names: std::collections::HashSet<_> =
+            (0..256).map(|_| god_for("Review API changes")).collect();
+        assert_eq!(names.len(), 256);
+        assert_eq!(for_id("a1b2c3"), "Coordinator-a1b2c3");
         assert_ne!(for_id("a1b2c3"), for_id("deadbeef"));
     }
 }

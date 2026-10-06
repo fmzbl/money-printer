@@ -82,7 +82,7 @@ fn placing_a_god_never_writes_a_catalogue_beside_the_god_store() {
     assert!(!world.store.join("catalog.json").exists());
 }
 
-/// The `(place …)` rite and the terminal's `kaos universe place` are the same
+/// The `(place …)` rite and the terminal's `kaos pleroma place` are the same
 /// operation. They were not: one swept the other multiverses, the other did
 /// not, so which surface you used decided which laws a God read afterwards.
 #[test]
@@ -108,7 +108,7 @@ fn the_place_rite_moves_a_god_exactly_as_the_terminal_does() {
             &mut here,
             &books,
             "a1b2",
-            r#"((# universe/cosmos) (place "beef" "books"))"#,
+            r#"((# pleroma/aeons) (place "beef" "books"))"#,
         )
         .expect("the place rite lands");
     assert!(landed
@@ -272,7 +272,7 @@ fn a_sandbox_ritual_builds_a_universe_that_inherits_nothing_it_was_not_bonded() 
             &mut registry,
             &home,
             "a1b2",
-            r#"((# universe/cosmos) (sandbox "trial" "Try the new billing rules."))"#,
+            r#"((# pleroma/aeons) (kenoma "trial" "Try the new billing rules."))"#,
         )
         .expect("a sandbox lands");
 
@@ -368,7 +368,7 @@ fn dissolving_a_universe_keeps_its_gods_and_raze_does_not() {
             &mut here,
             &books,
             "",
-            r#"((# universe/cosmos) (dissolve "books"))"#,
+            r#"((# pleroma/aeons) (dissolve "books"))"#,
         )
         .expect("a universe dissolves");
     assert!(
@@ -390,7 +390,7 @@ fn dissolving_a_universe_keeps_its_gods_and_raze_does_not() {
             &mut here,
             &books,
             "",
-            r#"((# universe/cosmos) (raze "shelf"))"#,
+            r#"((# pleroma/aeons) (raze "shelf"))"#,
         )
         .expect("a universe and its Gods are razed");
     assert!(

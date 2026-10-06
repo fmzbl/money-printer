@@ -109,9 +109,7 @@ pub fn read_manifest(source: &str) -> Result<Manifest, String> {
 struct Framework;
 impl rebis_lang::ModuleResolver for Framework {
     fn resolve(&self, module: &rebis_lang::ModuleName) -> Result<Option<String>, String> {
-        let name = module.as_str();
-        let name = crate::library::successor(name).unwrap_or(name);
-        Ok(crate::library::bundled(name).map(str::to_string))
+        Ok(crate::library::bundled(module.as_str()).map(str::to_string))
     }
 }
 

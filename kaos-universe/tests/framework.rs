@@ -66,7 +66,7 @@ fn every_rite_in_the_framework_plans_at_the_arity_the_guide_publishes() {
             .iter()
             .map(|parameter| format!("{:?}", parameter.trim_start_matches(',')))
             .collect();
-        let source = format!("((# universe) ({name} {}))", arguments.join(" "));
+        let source = format!("((# pleroma) ({name} {}))", arguments.join(" "));
         match world.plan(&registry, &home, "a1b2", &source) {
             Ok(_) => {}
             Err(error) => assert!(
@@ -93,7 +93,7 @@ fn a_laws_voice_goes_inside_any_of_its_reaches() {
             &registry,
             &home,
             "a1b2",
-            r#"((# universe/law) (in-universe "there" "invention" (prohibition "invent a figure")))"#,
+            r#"((# pleroma/fate) (in-aeon "there" "invention" (prohibition "invent a figure")))"#,
         )
         .expect("a voice inside a reach is a law");
     let Some(Rite::Decree { universe, law }) = cast.rites.first() else {
@@ -108,7 +108,7 @@ fn a_laws_voice_goes_inside_any_of_its_reaches() {
             &registry,
             &home,
             "a1b2",
-            r#"((# universe/law) (in-every-universe "handoff" (obligation "say what you did not check")))"#,
+            r#"((# pleroma/fate) (in-every-aeon "handoff" (obligation "say what you did not check")))"#,
         )
         .expect("the multiverse-wide reach takes a voice too");
     assert_eq!(
@@ -131,13 +131,13 @@ fn a_laws_voice_goes_inside_any_of_its_reaches() {
         r#"(ceiling "model calls" "50")"#,
         r#"(manner "lead with the outcome")"#,
     ] {
-        let placed = format!(r#"((# universe/law) (in-universe "here" "rule" {voice}))"#);
+        let placed = format!(r#"((# pleroma/fate) (in-aeon "here" "rule" {voice}))"#);
         let casting = world
             .plan(&registry, &home, "a1b2", &placed)
             .unwrap_or_else(|error| panic!("{voice} must compose into a reach: {error}"));
         assert_eq!(casting.rites.len(), 1, "{voice}");
 
-        let alone = format!("((# universe/law) {voice})");
+        let alone = format!("((# pleroma/fate) {voice})");
         assert!(
             world.plan(&registry, &home, "a1b2", &alone).is_err(),
             "{voice} is a sentence, not a rite; casting one must change nothing"
@@ -192,8 +192,8 @@ fn a_shortcut_says_the_same_sentence_as_the_voice_it_stands_for() {
         ),
     ] {
         assert_eq!(
-            text(&format!("((# universe/law) {shortcut})")),
-            text(&format!("((# universe/law) {spelled_out})")),
+            text(&format!("((# pleroma/fate) {shortcut})")),
+            text(&format!("((# pleroma/fate) {spelled_out})")),
             "{shortcut} must be {spelled_out}"
         );
     }
@@ -227,7 +227,7 @@ fn the_example_in_the_law_modules_header_is_a_ritual_that_plans() {
         "the header must show at least one call, since that is what a model copies"
     );
     for example in examples {
-        let source = format!("((# universe/law) {example})");
+        let source = format!("((# pleroma/fate) {example})");
         world
             .plan(&registry, &home, "a1b2", &source)
             .unwrap_or_else(|error| {
@@ -245,7 +245,7 @@ fn the_constitution_is_four_laws_however_many_times_it_is_cast() {
     let home = registry.create("here", "Here").unwrap();
     world.found("a1b2", "Ledger");
 
-    let source = "((# universe/law) (constitution))";
+    let source = "((# pleroma/fate) (constitution))";
     for _ in 0..2 {
         world
             .cast(&mut registry, &home, "a1b2", source)
@@ -301,7 +301,7 @@ fn every_example_the_guide_publishes_is_a_ritual_that_plans() {
 
 /// A scope holds over a whole arrangement, not over one prompt.
 ///
-/// `(in-god G (pantheon …))` was refused with "a ritual fires no models",
+/// `(in-archon G (pantheon …))` was refused with "a ritual fires no models",
 /// because the scope was a field written onto a single rendered prompt and a
 /// composed rite is not one prompt — so the only rites that could be aimed at
 /// another God were the ones nobody needs to aim. The scope is now a pair of
@@ -315,19 +315,19 @@ fn a_composed_rite_can_be_scoped_to_a_god() {
 
     for (shape, least) in [
         (
-            r#"(in-god "Loom" (pantheon "Loom Team" "Weave the framework."))"#,
+            r#"(in-archon "Loom" (pantheon "Loom Team" "Weave the framework."))"#,
             5,
         ),
         (
-            r#"(in-god "Loom" (watcher "Loom Watch" "600" "Watch the weave."))"#,
+            r#"(in-archon "Loom" (watcher "Loom Watch" "600" "Watch the weave."))"#,
             2,
         ),
         (
-            r#"(in-god "Loom" (council "Loom Bench" "Judge the design." "Reader" "Writer" "Breaker"))"#,
+            r#"(in-archon "Loom" (council "Loom Bench" "Judge the design." "Reader" "Writer" "Breaker"))"#,
             6,
         ),
     ] {
-        let source = format!(r#"((found "Loom" "Weave it.") {shape})"#);
+        let source = format!(r#"((enthrone "Loom" "Weave it.") {shape})"#);
         let casting = world
             .plan(&registry, &home, "a1b2", &source)
             .unwrap_or_else(|error| panic!("{shape} must scope: {error}"));
@@ -352,12 +352,12 @@ fn a_composed_rite_can_be_scoped_to_a_god() {
             &registry,
             &home,
             "a1b2",
-            r#"((found "Loom" "Weave it.")
-                (enter-god "Loom")
-                (summon-under "Loom" "Loom Seer" "Find out.")
-                (summon-under "Loom" "Loom Maker" "Build.")
-                (leave-god)
-                (summon "Origin Scribe" "Write it down."))"#,
+            r#"((enthrone "Loom" "Weave it.")
+                (enter-archon "Loom")
+                (emanate-under "Loom" "Loom Seer" "Find out.")
+                (emanate-under "Loom" "Loom Maker" "Build.")
+                (leave-archon)
+                (emanate "Origin Scribe" "Write it down."))"#,
         )
         .expect("a hand-opened scope plans");
     assert_eq!(casting.rites.len(), 4, "{:?}", casting.rites);
@@ -380,12 +380,12 @@ fn a_household_this_ritual_founded_is_addressable_without_repeating_its_god() {
             &registry,
             &home,
             "a1b2",
-            r#"((universe "Rebirth")
-                (found-in "Rebirth" "Loom" "Weave the framework.")
-                (in-god "Loom" (summon-under "Loom" "Loom Seer" "Find out."))
-                (in-god "Loom" (summon-under "Loom" "Loom Maker" "Build."))
-                (bind "Loom Seer" "Loom Maker")
-                (charge "Loom Maker" "Begin with the rites."))"#,
+            r#"((aeon "Rebirth")
+                (enthrone-in "Rebirth" "Loom" "Weave the framework.")
+                (in-archon "Loom" (emanate-under "Loom" "Loom Seer" "Find out."))
+                (in-archon "Loom" (emanate-under "Loom" "Loom Maker" "Build."))
+                (yoke "Loom Seer" "Loom Maker")
+                (command "Loom Maker" "Begin with the rites."))"#,
         )
         .expect("the household it just wrote is its own to address");
     assert!(casting
@@ -400,11 +400,11 @@ fn a_household_this_ritual_founded_is_addressable_without_repeating_its_god() {
             &registry,
             &home,
             "a1b2",
-            r#"((found "Loom" "Weave.")
-                (found "Anvil" "Forge.")
-                (in-god "Loom" (summon-under "Loom" "Seer" "Find out."))
-                (in-god "Anvil" (summon-under "Anvil" "Seer" "Find out."))
-                (charge "Seer" "Begin."))"#,
+            r#"((enthrone "Loom" "Weave.")
+                (enthrone "Anvil" "Forge.")
+                (in-archon "Loom" (emanate-under "Loom" "Seer" "Find out."))
+                (in-archon "Anvil" (emanate-under "Anvil" "Seer" "Find out."))
+                (command "Seer" "Begin."))"#,
         )
         .expect_err("two Seers must be told apart by hand");
     assert!(error.contains("Seer"), "{error}");
@@ -416,8 +416,8 @@ fn a_household_this_ritual_founded_is_addressable_without_repeating_its_god() {
 /// team, and asking for it by hand is a universe, a founding, three summons,
 /// two binds and a scope around all of them.
 #[test]
-fn an_expedition_is_a_universe_a_god_and_its_team_in_one_call() {
-    let world = World::new("expedition");
+fn a_descent_is_a_universe_a_god_and_its_team_in_one_call() {
+    let world = World::new("descent");
     let mut registry = Registry::open_in(&world.universe_dir()).unwrap();
     let home = registry.create("here", "Here").unwrap();
     world.found("a1b2", "Origin");
@@ -427,9 +427,9 @@ fn an_expedition_is_a_universe_a_god_and_its_team_in_one_call() {
             &registry,
             &home,
             "a1b2",
-            r#"((expedition "Rebirth" "Rebuild the framework so it expresses Rebis."))"#,
+            r#"((descent "Rebirth" "Rebuild the framework so it expresses Rebis."))"#,
         )
-        .expect("an expedition plans");
+        .expect("a descent plans");
 
     assert!(casting
         .rites
@@ -602,4 +602,36 @@ impl kaos_universe::ritual::Mind for Agreeable {
             "Keep the work honest and report what you checked.".into()
         })
     }
+}
+
+/// `link` joins two Angels of different Archons: each is charged with an
+/// introduction naming the other and how to reach it. A yoke cannot do this;
+/// it binds two beings of one Archon.
+#[test]
+fn link_introduces_angels_of_different_archons_to_each_other() {
+    let world = World::new("link");
+    let mut registry = Registry::open_in(&world.universe_dir()).unwrap();
+    let home = registry.create("here", "Here").unwrap();
+    world.found("a1b2", "Ledger");
+    world.found("c3d4", "Shop");
+    registry.place("a1b2", &home).unwrap();
+    registry.place("c3d4", &home).unwrap();
+    let casting = world
+        .plan(&registry, &home, "a1b2", r#"((# pleroma) (link "Ledger" "Shop"))"#)
+        .expect("link plans");
+    let charges: Vec<_> = casting
+        .rites
+        .iter()
+        .filter_map(|rite| match rite {
+            Rite::Charge { god, message, .. } => Some((god.as_str(), message.as_str())),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(charges.len(), 2, "{:?}", casting.rites);
+    assert_eq!(charges[0].0, "a1b2");
+    assert!(charges[0].1.contains("LINKED: you may reach Shop directly"), "{}", charges[0].1);
+    assert!(charges[0].1.contains("kaos pleroma send 'Shop'"));
+    assert!(charges[0].1.contains("--from 'Ledger'"));
+    assert_eq!(charges[1].0, "c3d4");
+    assert!(charges[1].1.contains("you may reach Ledger directly"));
 }

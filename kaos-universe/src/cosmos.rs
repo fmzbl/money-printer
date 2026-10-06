@@ -38,6 +38,7 @@ fn projection(state: &Value) -> Value {
         "network": { "links": state["network"]["links"] },
         "programs": state["programs"],
         "auto": state["auto"],
+        "dispatch_enabled": state["dispatch_enabled"],
     })
 }
 
@@ -50,8 +51,22 @@ pub fn write_snapshot(root: &Path, state: &Value) -> Result<(), String> {
     let sheet = root.join("workspace.json");
     let (len, modified) = file_stamp(&sheet)
         .ok_or_else(|| format!("could not inspect {} after writing it", sheet.display()))?;
+    write_snapshot_for(root, state, (len, modified))
+}
+
+// Reader repairs retain the stamp from BEFORE reading the bytes. Otherwise a
+// concurrent writer can give yesterday's agents today's stamp, making them
+// disappear until the workspace happens to change again.
+fn write_snapshot_for(
+    root: &Path,
+    state: &Value,
+    (len, modified): (u64, u64),
+) -> Result<(), String> {
+    if file_stamp(&root.join("workspace.json")) != Some((len, modified)) {
+        return Err("workspace changed while its snapshot was being read".into());
+    }
     let value = serde_json::json!({
-        "version": 1,
+        "version": 2,
         "source": { "len": len, "modified": modified },
         "workspace": projection(state),
     });
@@ -65,7 +80,8 @@ pub(crate) fn read_projection(root: &Path) -> Option<Value> {
     let (len, modified) = file_stamp(&sheet)?;
     if let Ok(text) = std::fs::read_to_string(root.join(SNAPSHOT)) {
         if let Ok(snapshot) = serde_json::from_str::<Value>(&text) {
-            if snapshot["source"]["len"].as_u64() == Some(len)
+            if snapshot["version"].as_u64() == Some(2)
+                && snapshot["source"]["len"].as_u64() == Some(len)
                 && snapshot["source"]["modified"].as_u64() == Some(modified)
             {
                 return Some(snapshot["workspace"].clone());
@@ -75,7 +91,10 @@ pub(crate) fn read_projection(root: &Path) -> Option<Value> {
     let state: Value = serde_json::from_str(&std::fs::read_to_string(&sheet).ok()?).ok()?;
     // This is a cache, not source of truth: an unwritable old workspace still
     // reads correctly, it merely misses the optimisation until a writer saves.
-    let _ = write_snapshot(root, &state);
+    if file_stamp(&sheet) != Some((len, modified)) {
+        return None;
+    }
+    let _ = write_snapshot_for(root, &state, (len, modified));
     Some(projection(&state))
 }
 
@@ -94,6 +113,8 @@ pub struct Being {
     pub paused: bool,
     pub held: bool,
     pub queued: usize,
+    /// The process a headless host recorded as running this being's turn.
+    pub runtime_pid: Option<u32>,
     /// Present when the being is permanent.
     pub vigil: Option<Vigil>,
     /// What this being has spent over every turn it has taken, in and out.
@@ -123,9 +144,20 @@ impl Being {
             paused: value["paused"].as_bool().unwrap_or(false),
             held: value["held"].as_bool().unwrap_or(false),
             queued: value["queue"].as_array().map_or(0, Vec::len),
+            runtime_pid: value["runtime_pid"]
+                .as_u64()
+                .and_then(|pid| u32::try_from(pid).ok()),
             vigil: Vigil::restored(&value["vigil"]),
             tokens: tokens_restored(&value["tokens"]),
         })
+    }
+
+    /// Whether a turn of this being is in flight right now. A being with work
+    /// queued but nothing running is [`Self::busy`], not working: that is
+    /// what a paused multiverse or an absent host leaves.
+    #[must_use]
+    pub fn working(&self) -> bool {
+        self.status == "running"
     }
 
     /// Whether this being is doing or about to do something.
@@ -272,6 +304,40 @@ impl God {
         self.beings.iter().filter(|being| being.busy()).count()
     }
 
+    /// How many beings have a turn in flight right now.
+    #[must_use]
+    pub fn working(&self) -> usize {
+        self.beings.iter().filter(|being| being.working()).count()
+    }
+
+    /// Whether a `running` label has nothing running behind it.
+    ///
+    /// Headless hosts record their pid; a window runs the Gods it holds open
+    /// and records none. So a label is live when its pid is, or when the God
+    /// is open. Otherwise its process died — a stop, a crash, a host that
+    /// ended — and the host's reconciliation would mark it failed. Only a
+    /// running host ever did, so with none the label said "working" forever.
+    fn stale_running(&self) -> bool {
+        self.beings.iter().any(|being| {
+            being.status == "running"
+                && !self.open
+                && !being.runtime_pid.is_some_and(kaos_core::processes::pid_alive)
+        })
+    }
+
+    /// Read every stale `running` label as the host would record it: failed.
+    fn settle_running(&mut self) {
+        let open = self.open;
+        for being in &mut self.beings {
+            if being.status == "running"
+                && !open
+                && !being.runtime_pid.is_some_and(kaos_core::processes::pid_alive)
+            {
+                being.status = "failed".into();
+            }
+        }
+    }
+
     /// What this whole household has spent, in and out.
     ///
     /// The sum over beings rather than a figure of its own, so it can never
@@ -347,6 +413,10 @@ impl God {
             auto: state["auto"].as_bool().unwrap_or(true),
             open: locked(root),
             updated,
+        })
+        .map(|mut god| {
+            god.settle_running();
+            god
         })
     }
 }
@@ -480,6 +550,7 @@ impl Cosmos {
                 || known.id != id
                 || known.universe != *placements.get(&id).unwrap_or(&origin)
                 || known.open != locked(&path)
+                || known.stale_running()
             {
                 return false;
             }
@@ -491,48 +562,82 @@ impl Cosmos {
     fn walk(store: &Path, registry: &Registry, cache: &mut GodCache) -> Self {
         let placements = registry.placements();
         let origin = crate::universes::ORIGIN.to_string();
-        let mut gods: Vec<std::sync::Arc<God>> = std::fs::read_dir(store)
-            .map(|entries| {
-                entries
-                    .filter_map(Result::ok)
-                    .map(|entry| entry.path())
-                    .filter(|path| path.is_dir() && valid_id(path))
-                    .filter_map(|path| {
-                        let id = path.file_name()?.to_string_lossy().into_owned();
-                        let universe = placements.get(&id).unwrap_or(&origin).clone();
-                        // Both files a God is read from: `workspace.json` holds
-                        // the household and `meta.json` its name, and a rename
-                        // touches only the second.
-                        let stamp = Stamp::of(&path);
-                        // A hit keeps the cache exactly as it answers, rather
-                        // than as it was decoded: the two things a workspace
-                        // cannot answer for itself are written back into it,
-                        // so [`Cosmos::unmoved`] can ask the cache whether
-                        // anything moved and be right about a God that was
-                        // placed elsewhere or opened in a window. Writing them
-                        // back is also what makes the sharing pay — a God only
-                        // has to be copied when one of them actually changed.
-                        let open = locked(&path);
-                        let hit = cache.get_mut(&path).and_then(|(seen, known)| {
-                            (*seen == stamp && known.id == id).then(|| {
-                                if known.universe != universe || known.open != open {
-                                    let fresh = std::sync::Arc::make_mut(known);
-                                    fresh.universe.clone_from(&universe);
-                                    fresh.open = open;
-                                }
-                                known.clone()
-                            })
-                        });
-                        if let Some(god) = hit {
-                            return Some(god);
+        // Failed directory enumeration is not evidence of deletion. Keep
+        // the last complete view until a successful read can settle membership.
+        let entries = match std::fs::read_dir(store)
+            .and_then(|entries| entries.collect::<Result<Vec<_>, _>>())
+        {
+            Ok(entries) => entries,
+            Err(_) => {
+                return Self {
+                    store: store.to_path_buf(),
+                    gods: cache
+                        .values()
+                        .filter(|(_, god)| god.root.parent() == Some(store))
+                        .map(|(_, god)| god.clone())
+                        .collect(),
+                }
+            }
+        };
+        let mut gods: Vec<std::sync::Arc<God>> = entries
+            .into_iter()
+            .map(|entry| entry.path())
+            .filter(|path| path.is_dir() && valid_id(path))
+            .filter_map(|path| {
+                let id = path.file_name()?.to_string_lossy().into_owned();
+                let universe = placements.get(&id).unwrap_or(&origin).clone();
+                // Both files a God is read from: `workspace.json` holds
+                // the household and `meta.json` its name, and a rename
+                // touches only the second.
+                let stamp = Stamp::of(&path);
+                // A hit keeps the cache exactly as it answers, rather
+                // than as it was decoded: the two things a workspace
+                // cannot answer for itself are written back into it,
+                // so [`Cosmos::unmoved`] can ask the cache whether
+                // anything moved and be right about a God that was
+                // placed elsewhere or opened in a window. Writing them
+                // back is also what makes the sharing pay — a God only
+                // has to be copied when one of them actually changed.
+                let open = locked(&path);
+                let hit = cache.get_mut(&path).and_then(|(seen, known)| {
+                    (*seen == stamp && known.id == id).then(|| {
+                        if known.universe != universe || known.open != open {
+                            let fresh = std::sync::Arc::make_mut(known);
+                            fresh.universe.clone_from(&universe);
+                            fresh.open = open;
                         }
-                        let god = std::sync::Arc::new(God::read(&path, &universe)?);
-                        cache.insert(path.clone(), (stamp, god.clone()));
-                        Some(god)
+                        // A process can die without touching the file.
+                        if known.stale_running() {
+                            std::sync::Arc::make_mut(known).settle_running();
+                        }
+                        known.clone()
                     })
-                    .collect()
+                });
+                if let Some(god) = hit {
+                    return Some(god);
+                }
+                let Some(god) = God::read(&path, &universe) else {
+                    // A transient missing/partial workspace during a
+                    // save must not erase a visible God and its team.
+                    // Keep the old stamp so the next beat retries.
+                    return cache.get_mut(&path).map(|(_, known)| {
+                        if known.universe != universe || known.open != open {
+                            let fresh = std::sync::Arc::make_mut(known);
+                            fresh.universe.clone_from(&universe);
+                            fresh.open = open;
+                        }
+                        // A process can die without touching the file.
+                        if known.stale_running() {
+                            std::sync::Arc::make_mut(known).settle_running();
+                        }
+                        known.clone()
+                    });
+                };
+                let god = std::sync::Arc::new(god);
+                cache.insert(path.clone(), (stamp, god.clone()));
+                Some(god)
             })
-            .unwrap_or_default();
+            .collect();
         gods.sort_by(|a, b| b.updated.cmp(&a.updated).then_with(|| a.id.cmp(&b.id)));
         // A God that is gone is not kept alive by the cache. Asked of the
         // whole list per entry, that sweep is the square of the store — a
@@ -717,6 +822,113 @@ mod tests {
         .unwrap();
     }
 
+    /// A `running` label with no live process behind it — the host stopped,
+    /// crashed, or was never started — reads as the host would record it,
+    /// failed, instead of "working" forever. A live pid still reads running.
+    #[test]
+    fn a_running_label_without_a_live_process_reads_failed() {
+        let store = std::env::temp_dir().join(format!(
+            "kaos-stale-running-{}-{}",
+            std::process::id(),
+            crate::stamp()
+        ));
+        let root = store.join("a1b2");
+        std::fs::create_dir_all(&root).unwrap();
+        // A pid far above any real one, so it is never alive.
+        std::fs::write(
+            root.join("workspace.json"),
+            serde_json::json!({"version":1,"cwd":"/tmp","agents":[
+                {"id":0,"name":"Lead","role":"manager","manager":null,"status":"running",
+                 "runtime_pid":4_000_000_000u64,"task":"","queue":["next"]},
+                {"id":1,"name":"Live","role":"worker","manager":0,"status":"running",
+                 "runtime_pid":std::process::id(),"task":"","queue":[]}]})
+            .to_string(),
+        )
+        .unwrap();
+        let registry = Registry::open_in(&store.join(".universe")).unwrap();
+        let mut cache = GodCache::new();
+        for read in [
+            Cosmos::read_in(&store, &registry),
+            Cosmos::read_cached(&store, &registry, &mut cache),
+            Cosmos::read_cached(&store, &registry, &mut cache),
+        ] {
+            let god = &read.gods[0];
+            assert_eq!(god.beings[0].status, "failed");
+            assert!(!god.beings[0].working());
+            assert!(god.beings[0].busy(), "its queued work still waits");
+            assert_eq!(god.beings[1].status, "running");
+            assert_eq!(god.working(), 1);
+        }
+        std::fs::remove_dir_all(store).unwrap();
+    }
+
+    #[test]
+    fn cached_membership_survives_partial_saves_but_observes_real_deletion() {
+        let store = std::env::temp_dir().join(format!(
+            "kaos-membership-{}-{}",
+            std::process::id(),
+            crate::stamp()
+        ));
+        write_god(&store, "aaaa", "Warden");
+        let registry = Registry::open_in(&crate::universe_dir_in(&store)).unwrap();
+        let mut cache = BTreeMap::new();
+        let world = Cosmos::read_cached(&store, &registry, &mut cache);
+        assert_eq!(world.gods[0].beings.len(), 1);
+        let root = store.join("aaaa");
+        std::fs::write(root.join("workspace.json"), "{\"agents\":[").unwrap();
+        let held = Cosmos::read_cached(&store, &registry, &mut cache);
+        assert_eq!(
+            held.gods.len(),
+            1,
+            "read failure must not erase the Chain row"
+        );
+        assert_eq!(held.gods[0].beings.len(), 1);
+        assert!(
+            !Cosmos::unmoved(&store, &registry, &cache),
+            "a failed read must retry"
+        );
+        std::fs::remove_file(root.join("workspace.json")).unwrap();
+        assert_eq!(
+            Cosmos::read_cached(&store, &registry, &mut cache)
+                .gods
+                .len(),
+            1
+        );
+        write_god(&store, "aaaa", "Repaired");
+        assert_eq!(
+            Cosmos::read_cached(&store, &registry, &mut cache).gods[0].name,
+            "Repaired"
+        );
+        std::fs::remove_dir_all(&root).unwrap();
+        assert!(
+            Cosmos::read_cached(&store, &registry, &mut cache)
+                .gods
+                .is_empty(),
+            "real deletion must propagate"
+        );
+        std::fs::remove_dir_all(store).unwrap();
+    }
+
+    #[test]
+    fn snapshot_repair_never_labels_old_agents_with_a_newer_workspace_stamp() {
+        let store = std::env::temp_dir().join(format!(
+            "kaos-snapshot-race-{}-{}",
+            std::process::id(),
+            crate::stamp()
+        ));
+        write_god(&store, "aaaa", "Before");
+        let root = store.join("aaaa");
+        let stamp = file_stamp(&root.join("workspace.json")).unwrap();
+        let before: Value =
+            serde_json::from_str(&std::fs::read_to_string(root.join("workspace.json")).unwrap())
+                .unwrap();
+        write_god(&store, "aaaa", "After with more agents");
+        assert!(write_snapshot_for(&root, &before, stamp).is_err());
+        let fresh = read_projection(&root).unwrap();
+        assert_eq!(fresh["agents"][0]["name"], "After with more agents");
+        std::fs::remove_dir_all(store).unwrap();
+    }
+
     #[test]
     fn the_cosmos_reads_a_bounded_snapshot_instead_of_workspace_history() {
         let store = std::env::temp_dir().join(format!(
@@ -733,6 +945,7 @@ mod tests {
             "network":{"links":[]},
             "programs":[],
             "auto":true,
+            "dispatch_enabled":false,
             "controls":["history that the cosmos must not copy".repeat(100_000)],
         });
         crate::atomic_write(&root.join("workspace.json"), &state.to_string()).unwrap();
@@ -748,6 +961,14 @@ mod tests {
             read_projection(&root).unwrap()["agents"][0]["name"],
             "Warden"
         );
+
+        // An otherwise fresh old snapshot lacks dispatch state and must be
+        // upgraded before it can inform a resume proposal.
+        let mut old: Value = serde_json::from_str(&std::fs::read_to_string(&snapshot).unwrap()).unwrap();
+        old["version"] = 1.into();
+        old["workspace"].as_object_mut().unwrap().remove("dispatch_enabled");
+        crate::atomic_write(&snapshot, &old.to_string()).unwrap();
+        assert_eq!(read_projection(&root).unwrap()["dispatch_enabled"], false);
 
         let mut changed = state;
         changed["agents"][0]["name"] = "Warden the Second".into();

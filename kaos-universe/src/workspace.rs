@@ -7,7 +7,7 @@
 //! opened the God in the editor. A universe left running unattended could
 //! therefore grow laws, bonds and facts, but never build or retune a team: the
 //! thing a ritual is most often written to do was the thing
-//! `kaos universe run` could not finish.
+//! `kaos pleroma run` could not finish.
 //!
 //! These operations write the same fields the window writes. The caller holds
 //! the workspace writer lock, so a headless host and a window cannot race.
@@ -34,7 +34,7 @@ impl Lock {
             .truncate(false)
             .open(root.join("workspace.lock"))
             .map_err(|e| e.to_string())?;
-        file.try_lock()
+        kaos_core::processes::try_lock(&file)
             .map_err(|e| format!("workspace is already hosted: {e}"))?;
         Ok(Self(file))
     }
@@ -51,6 +51,13 @@ impl Drop for Lock {
 pub(crate) fn resume(root: &Path, being: &str) -> Result<String, String> {
     let mut state = read(root)?;
     let id = find(&state, being).ok_or_else(|| format!("no being {being}"))?;
+    let parent = state["agents"]
+        .as_array()
+        .and_then(|agents| agents.iter().find(|agent| agent["id"].as_u64() == Some(id)))
+        .and_then(|agent| agent["manager"].as_u64());
+    if let Some(reason) = branch_blocker(&state, parent) {
+        return Err(reason);
+    }
     if background_turn_pending(root, id) {
         return Err("the agent has a background turn to reconcile before retrying".into());
     }
@@ -68,18 +75,24 @@ pub(crate) fn resume(root: &Path, being: &str) -> Result<String, String> {
         let prompt = agent["last_prompt"]
             .as_str()
             .filter(|s| !s.trim().is_empty())
-            .ok_or("agent has no previous turn")?
-            .to_string();
-        agent["queue"] = serde_json::json!([prompt]);
+            .map(str::to_string);
+        if let Some(prompt) = prompt {
+            agent["queue"] = serde_json::json!([prompt]);
+        }
+        // An idle, never-charged manager can still hold its entire branch.
+        // Releasing that hold does not invent a task or replay a child's work.
     }
     agent["paused"] = false.into();
     agent["held"] = false.into();
-    agent["status"] = "queued".into();
+    let queued = agent["queue"].as_array().is_some_and(|q| !q.is_empty());
+    agent["status"] = if queued { "queued" } else { "idle" }.into();
     state["dispatch_enabled"] = true.into();
     write(root, &state)?;
-    Ok(format!(
-        "agent {id} resumed; queued for the headless runtime"
-    ))
+    Ok(format!("agent {id} resumed; {}", if queued {
+        "queued for the headless runtime"
+    } else {
+        "idle until charged; its unheld descendants may dispatch"
+    }))
 }
 
 /// Set the mind a closed being uses from its next turn. The caller holds the
@@ -313,6 +326,29 @@ fn charge_id(workspace: &mut serde_json::Value, id: Id, message: &str) -> Result
     Ok(())
 }
 
+fn branch_blocker(workspace: &serde_json::Value, mut next: Option<Id>) -> Option<String> {
+    let agents = workspace["agents"].as_array()?;
+    let mut seen = std::collections::BTreeSet::new();
+    while let Some(id) = next {
+        if !seen.insert(id) {
+            return Some("management hierarchy has a cycle".into());
+        }
+        let Some(agent) = agents.iter().find(|agent| agent["id"].as_u64() == Some(id)) else {
+            return Some(format!("supervising agent {id} is missing"));
+        };
+        if agent["paused"] == true
+            || agent["held"] == true
+            || matches!(agent["status"].as_str(), Some("paused" | "stopped"))
+        {
+            return Some(format!(
+                "agent {id} is paused or held; resume that agent before this branch can run"
+            ));
+        }
+        next = agent["manager"].as_u64();
+    }
+    None
+}
+
 /// Give a being a message. It wakes to it on the dispatcher's next beat.
 ///
 /// # Errors
@@ -323,7 +359,12 @@ pub fn charge(root: &Path, being: &str, message: &str) -> Result<String, String>
     let id = find(&workspace, being).ok_or_else(|| format!("no being called {being:?}"))?;
     charge_id(&mut workspace, id, message)?;
     write(root, &workspace)?;
-    Ok(format!("{being} charged"))
+    let waiting = if workspace["dispatch_enabled"] == false {
+        "workspace dispatch is disabled".to_string()
+    } else {
+        branch_blocker(&workspace, Some(id)).unwrap_or_else(|| "waiting for the dispatcher".into())
+    };
+    Ok(format!("{being} charged; queued — {waiting}"))
 }
 
 /// A peer link, so two beings may talk without their manager relaying.
@@ -365,4 +406,64 @@ pub fn consecrate(root: &Path, being: &str, every: u64, vigil: &str) -> Result<S
     agent["vigil"] = serde_json::json!({"charge": vigil, "every": every, "last": 0});
     write(root, &workspace)?;
     Ok(format!("{being} keeps a vigil every {every}s"))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn resuming_an_idle_manager_releases_its_branch_without_inventing_work() {
+        let root = std::env::temp_dir().join(format!("kaos-idle-resume-{}-{}", std::process::id(), crate::stamp()));
+        std::fs::create_dir_all(&root).unwrap();
+        let state = serde_json::json!({"dispatch_enabled":false,"agents":[
+            {"id":0,"name":"Manager","manager":null,"paused":true,"held":true,"queue":[],"status":"paused"},
+            {"id":1,"name":"Worker","manager":0,"paused":false,"held":false,"queue":["Existing work"]},
+            {"id":2,"name":"Unrelated","manager":0,"paused":true,"held":true,"queue":["Keep held"]}
+        ]});
+        write(&root, &state).unwrap();
+        assert!(resume(&root, "0").unwrap().contains("idle until charged"));
+        resume(&root, "0").unwrap();
+        let after = read(&root).unwrap();
+        assert_eq!(after["agents"][0]["status"], "idle");
+        assert_eq!(after["agents"][0]["paused"], false);
+        assert_eq!(after["agents"][0]["held"], false);
+        assert_eq!(after["agents"][0]["queue"], serde_json::json!([]));
+        assert_eq!(after["agents"][1], state["agents"][1]);
+        assert_eq!(after["agents"][2], state["agents"][2]);
+        assert_eq!(after["dispatch_enabled"], true);
+        assert!(branch_blocker(&after, Some(0)).is_none());
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn charge_explains_a_paused_parent_and_resume_keeps_new_work() {
+        let root = std::env::temp_dir().join(format!(
+            "kaos-charge-blocker-{}-{}",
+            std::process::id(),
+            crate::stamp()
+        ));
+        std::fs::create_dir_all(&root).unwrap();
+        let state = serde_json::json!({"dispatch_enabled":true,"agents":[
+            {"id":0,"name":"Coordinator","manager":null,"paused":true,"held":false,"status":"paused","queue":["New instructions"],"last_prompt":"Old instructions"},
+            {"id":1,"name":"Worker","manager":0,"paused":false,"held":false,"status":"idle","queue":[]}
+        ]});
+        crate::atomic_write(&root.join("workspace.json"), &state.to_string()).unwrap();
+        let receipt = charge(&root, "1", "Run the checks").unwrap();
+        assert!(receipt.contains("agent 0 is paused or held"));
+        assert!(resume(&root, "1").unwrap_err().contains("agent 0"));
+        resume(&root, "0").unwrap();
+        let state = read(&root).unwrap();
+        assert_eq!(
+            state["agents"][0]["queue"],
+            serde_json::json!(["New instructions"])
+        );
+        assert_eq!(state["agents"][0]["paused"], false);
+        resume(&root, "1").unwrap();
+        assert_eq!(
+            read(&root).unwrap()["agents"][1]["queue"],
+            serde_json::json!(["Run the checks"])
+        );
+        std::fs::remove_dir_all(root).unwrap();
+    }
 }

@@ -24,7 +24,7 @@
     ($ "⟦depends\n::as\n" as "\n::path\n" path "\n⟧"))
 
   ; (depends-git as url rev) — build on a Pleroma in a git repository,
-  ; pinned to `rev`. `kaos universe deps` fetches it into state/deps/.
+  ; pinned to `rev`. `kaos pleroma deps` fetches it into state/deps/.
   (~ depends-git (as url rev)
     ($ "⟦depends\n::as\n" as "\n::git\n" url "\n::rev\n" rev "\n⟧"))
 

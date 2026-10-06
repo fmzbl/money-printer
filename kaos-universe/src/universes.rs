@@ -600,7 +600,7 @@ impl Registry {
         // cannot be recovered from by re-creating anything.
         if self.holds_a_multiverse(&universe.id) {
             return Err(format!(
-                "{} is also the multiverse {id}; dissolve that with `kaos universe multiverse rm {id} --force` instead",
+                "{} is also the multiverse {id}; dissolve that with `kaos pleroma multiverse rm {id} --force` instead",
                 universe.name,
                 id = universe.id
             ));

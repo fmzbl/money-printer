@@ -3,16 +3,16 @@
 //!
 //! `(# pleroma/core)` and its siblings are compiled into the binary, so a
 //! ritual means the same thing on a machine with no checkout, no collection
-//! and no network. `(# multiverse)` imports all of it, the way `(# std)` does.
+//! and no network. `(# pleroma)` imports all of it, the way `(# std)` does.
 //!
 //! In a project root (see [`crate::root`]) a module name is looked for, in
-//! order: the framework; the project's own `.multiverse/modules/`; then every
-//! multiverse its manifest `depends` on, depth first, each with its own
-//! dependencies — which is how one multiverse is built on top of another. The
+//! order: the framework; the project's own `.pleroma/modules/`; then every
+//! Pleroma its manifest `depends` on, depth first, each with its own
+//! dependencies — which is how one Pleroma is built on top of another. The
 //! machine's rebis collection is consulted only when the manifest says
 //! `(uses-collection)`, so a project means the same thing on every machine.
-//! `(# rituals/<name>)` reads `.multiverse/rituals/`, then the universe's own
-//! `rituals/`. At home, the old rule holds: rituals, then the collection.
+//! `(# rituals/<name>)` reads `.pleroma/rituals/`, then the universe's own
+//! `rituals/`. At home, rituals precede the collection.
 
 use std::path::{Path, PathBuf};
 
@@ -21,7 +21,7 @@ use rebis_lang::{ModuleName, ModuleResolver};
 use crate::universes::Universe;
 
 /// The bundled modules, in the order a reader should meet them.
-pub const MODULES: [(&str, &str); 13] = [
+pub const MODULES: [(&str, &str); 12] = [
     ("pleroma/core", include_str!("library/core.rebis")),
     ("pleroma/fate", include_str!("library/fate.rebis")),
     ("pleroma/gnosis", include_str!("library/gnosis.rebis")),
@@ -40,13 +40,11 @@ pub const MODULES: [(&str, &str); 13] = [
     ("pleroma/logos", include_str!("library/logos.rebis")),
     ("pleroma/test", include_str!("library/test.rebis")),
     ("pleroma/manifest", include_str!("library/manifest.rebis")),
-    ("pleroma/legacy", include_str!("library/legacy.rebis")),
 ];
 
 /// The modules `(# pleroma)` imports: all but the ones that only make sense
-/// in their own kind of file — a test file and a manifest. The legacy names
-/// come too, so a mystery written in the old words keeps planning.
-const EVERYDAY: [&str; 10] = [
+/// in their own kind of file — a test file and a manifest.
+const EVERYDAY: [&str; 9] = [
     "pleroma/core",
     "pleroma/fate",
     "pleroma/gnosis",
@@ -56,12 +54,7 @@ const EVERYDAY: [&str; 10] = [
     "pleroma/emanation",
     "pleroma/software",
     "pleroma/theurgy",
-    "pleroma/legacy",
 ];
-
-/// Modules the guide does not describe: the old names, which nobody should
-/// learn from.
-const UNLISTED: [&str; 1] = ["pleroma/legacy"];
 
 /// Source for one bundled module.
 #[must_use]
@@ -154,7 +147,7 @@ pub fn set_genesis(universe: &Universe, source: &str) -> Result<(), String> {
 pub struct Modules {
     /// The universe's own `rituals/`.
     rituals: PathBuf,
-    /// A project's `.multiverse/rituals/`, when there is a project.
+    /// A project's `.pleroma/rituals/`, when there is a project.
     project_rituals: Option<PathBuf>,
     /// Module roots, most specific first: the project's, then its dependencies'.
     roots: Vec<PathBuf>,
@@ -200,25 +193,6 @@ impl Modules {
     }
 }
 
-/// The module an older path now lives at: the `(# universe/…)` framework and
-/// the `(# multiverse/…)` one that followed it both resolve to the Pleroma.
-pub(crate) fn successor(name: &str) -> Option<&'static str> {
-    Some(match name {
-        "universe" | "multiverse" => "pleroma",
-        "universe/core" | "multiverse/core" => "pleroma/core",
-        "universe/law" | "multiverse/law" => "pleroma/fate",
-        "universe/memory" | "multiverse/memory" => "pleroma/gnosis",
-        "universe/cosmos" | "multiverse/cosmos" => "pleroma/aeons",
-        "universe/pantheon" | "multiverse/team" => "pleroma/hierarchies",
-        "multiverse/plans" => "pleroma/providence",
-        "universe/genesis" | "multiverse/genesis" => "pleroma/emanation",
-        "multiverse/software" => "pleroma/software",
-        "multiverse/test" => "pleroma/test",
-        "multiverse/manifest" => "pleroma/manifest",
-        _ => return None,
-    })
-}
-
 fn read_file(path: &Path) -> Result<Option<String>, String> {
     std::fs::read_to_string(path)
         .map(Some)
@@ -230,12 +204,6 @@ impl ModuleResolver for Modules {
         let name = module.as_str();
         if let Some(source) = bundled(name) {
             return Ok(Some(source.to_string()));
-        }
-        // The paths the framework was published under before it was typed.
-        // Their macros changed, but a saved genesis that only imports a module
-        // and calls one of its rules keeps working.
-        if let Some(successor) = successor(name) {
-            return Ok(Some(format!("((# {successor}))")));
         }
         if name == "pleroma" {
             let imports = EVERYDAY
@@ -528,7 +496,7 @@ fn render(object: &str, top: bool) -> String {
     }
 }
 
-/// What `kaos universe guide` prints: the framework, in the order you need it.
+/// What `kaos pleroma guide` prints: the framework, in the order you need it.
 ///
 /// This is also the whole of what Abraxas knows about the framework, so it
 /// carries three things a bare listing does not: what each rite *does*, the
@@ -581,12 +549,22 @@ pub fn guide() -> String {
          are its own. Angels are named plainly (\"Builder\"), or qualified\n\
          (\"Ledger/Builder\").\n\
          \n\
+         CONNECTIONS. Everything can reach everything. (yoke a b) joins two\n\
+         Angels of one Archon; (link a b) introduces Angels of ANY Archons to each\n\
+         other; (syzygy from to flows) and (entwine a b) let Aeons share Fate,\n\
+         gnosis and proclamations; (reveal ...) and (age ...) reach every Archon\n\
+         of an Aeon. A running being reaches any being in any Pleroma with\n\
+         `kaos pleroma send \"Archon/Angel\" \"message\" --from \"Archon/Angel\"`.\n\
+         Weave courts together rather than leaving them islands.\n\
+         \n\
+         STEWARDS. Each Pleroma has one steward Archon: (steward \"Archon\"), or\n\
+         (steward (enthrone \"Steward\" \"Run this Pleroma.\")); a Pleroma of one\n\
+         Archon has it already. Abraxas charges only the steward's Power; every\n\
+         other Archon's reports go to the steward, which runs the Pleroma.\n\
+         \n\
          THE FRAMEWORK\n",
     );
     for (module, source) in MODULES {
-        if UNLISTED.contains(&module) {
-            continue;
-        }
         text.push_str(&format!("\n  (# {module})\n  {}\n", overview(source)));
         for (signature, gloss) in rites(source) {
             text.push_str(&format!("    {signature}"));
@@ -733,11 +711,7 @@ mod tests {
             !everything.contains("pleroma/test"),
             "tests and manifests import their own"
         );
-        assert_eq!(
-            resolve("universe/pantheon").as_deref(),
-            Some("((# pleroma/hierarchies))"),
-            "an old path resolves to its successor"
-        );
+        assert!(bundled("universe/pantheon").is_none());
         assert!(resolve("rituals/missing").is_none());
         save(&universe, "My Ritual", "(# pleroma/core)").unwrap();
         assert!(resolve("rituals/my-ritual").is_some());
@@ -750,10 +724,6 @@ mod tests {
         assert!(genesis(&universe).is_none());
         let guide = guide();
         assert!(guide.contains("(# pleroma/hierarchies)"));
-        assert!(
-            !guide.contains("pleroma/legacy"),
-            "the old names are not taught"
-        );
         assert!(
             guide.contains("(set-watch angel seconds vigil) : Angel × Seconds × Text → Angel"),
             "the guide carries every rite's type"
