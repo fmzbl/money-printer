@@ -1,0 +1,16 @@
+[Unit]
+Description=Money Printer read-only shadow recorder (public market data, no orders)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+WorkingDirectory=/home/facu/code/money-printer
+ExecStart=/home/facu/code/pm-lab/.venv/bin/python -u tools/shadow_recorder.py
+Restart=always
+RestartSec=30s
+UMask=0077
+NoNewPrivileges=true
+
+[Install]
+WantedBy=default.target

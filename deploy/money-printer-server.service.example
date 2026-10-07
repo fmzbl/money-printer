@@ -1,0 +1,33 @@
+[Unit]
+Description=Money Printer offline replay and shadow server
+After=network.target
+
+[Service]
+Type=simple
+User=money-printer
+Group=money-printer
+WorkingDirectory=/opt/money-printer
+ExecStart=/opt/money-printer/target/release/money-printer-server --bind 127.0.0.1:8080 --model /opt/money-printer/models/model_v3.json --data /opt/money-printer/backtests/v3_oos.csv --state /var/lib/money-printer/runtime.json
+Restart=on-failure
+RestartSec=5s
+StateDirectory=money-printer
+UMask=0077
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+ReadWritePaths=/var/lib/money-printer
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+CapabilityBoundingSet=
+LockPersonality=true
+MemoryDenyWriteExecute=true
+ProtectClock=true
+ProtectControlGroups=true
+ProtectKernelLogs=true
+ProtectKernelModules=true
+ProtectKernelTunables=true
+RestrictNamespaces=true
+RestrictSUIDSGID=true
+
+[Install]
+WantedBy=multi-user.target
