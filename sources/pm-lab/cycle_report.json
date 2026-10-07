@@ -1,0 +1,53 @@
+{
+ "history_rows": 25908,
+ "history_last_win_start": 1789894500,
+ "overall": {
+  "auc": 0.7766,
+  "brier": 0.1952,
+  "cal_acc": 0.7034,
+  "high_conf_n": 7683,
+  "high_conf_wr": 0.6909
+ },
+ "backtest": {
+  "bets": 8913,
+  "wr": 69.27,
+  "net": 180104.78,
+  "final_bal": 180204.78,
+  "max_dd": 18.06
+ },
+ "weekly_wr": [
+  69.3,
+  68.3,
+  72.7,
+  67.8,
+  68.6,
+  67.3,
+  71.0,
+  67.1,
+  72.5,
+  68.4,
+  69.1,
+  68.5
+ ],
+ "wr_floor": 65.0,
+ "wr_below_floor": false,
+ "status": "stale",
+ "stale_reason": "Preserved pre-correction cycle output. The copied pm-lab replay used GAS=0.10 despite its 1% comment and an incorrect winning-PnL formula; these metrics are not canonical fee-aware evidence and must not be used for promotion.",
+ "canonical_replay": {
+  "status": "verified_offline",
+  "command": "cargo test -p money-printer-bot --test model_parity corrected_fee_aware_oos_replay_is_reproducible -- --exact --nocapture",
+  "model_sha256": "16b767a21281edef494124c7fe31c47d7a667cfb9939ccf45b796e61282a25fa",
+  "data_sha256": "9d70e965ace51499c2c9a8d1e9739b53112c52324a0800919507a00785c4692b",
+  "corrected_python_sha256": "baa972bac7ec7f2cc67d4239f693eb58e6b0b633a4f29065a1bad19170797e14",
+  "metrics": {
+   "rows": 21058,
+   "bets": 8913,
+   "wins": 6174,
+   "win_rate_pct": 69.269606,
+   "net_pnl": 72685.031715,
+   "fees": 2156.346820,
+   "final_wallet": 72785.031715,
+   "max_drawdown_pct": 16.703295
+  }
+ }
+}
