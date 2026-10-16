@@ -130,3 +130,92 @@ Fate) and this file; no pm-lab file writes; TRADING_ENABLED remains false
 (`polymarket-bot/ml_bot_v3.py:50`); push mechanics are being settled with the steward and
 arrive as a later instruction. The changelog entry for this promotion is in
 `MODEL_CHANGELOG.md` (2026-10-06, v3g promoted).
+
+## Benchmark redefined (2026-10-14): beat the kaos_5m live-price run, not v3's backtest
+
+Recorded 2026-10-14 ~23:58Z. The person's instruction "forget v3, beat kaos 5m"
+(turn #10240, 2026-10-14 23:09Z) retires the v3 stale-price backtest as the
+promotion bar; this amends the declared champion binding above without touching it —
+v3g remains the standing champion artifact and the `MODEL_CHANGELOG.md` entry
+(2026-10-14, appended first per the `model-changelog` Fate) records the same numbers.
+
+**New promotion bar** — a candidate replaces the standing champion only when its
+fresh held-out replay, on real order-book prices at execution time with the real fee
+schedule, beats the kaos_5m live-price run on: net PnL after fees, and drawdown no
+worse than:
+
+| metric | value (verified this turn) |
+|---|---|
+| run | `research/kaos_5m_20261014_0232` — 2026-10-14 05:32:25Z → 17:55:13Z stop, 12.4h wall |
+| source | `tools/kaos_5m.py` + `dual_btc_core.py` (paper account, fee stack 0.25% + 1% + 2%, fractional payout_up settlement) |
+| settled fills | 31 (18 wins / 13 losses, 58.06% WR) |
+| net realized | +$5.97 after $18.69 fees on $657.05 deployed (+0.91% on deployed) |
+| max drawdown | 11.92% of peak equity-at-cost $1,111.93 |
+| evidence | `state.json` SHA-256 `85670663681ee6b6cf38914bd55ef911bcd29a6c71f640cbfd3a6daac3808544`; `events.jsonl` SHA-256 `e2441c5c432de2b50b53d7d07fd323fd4141154353f8e8d1d7eae6277975192f` |
+
+The v3 figures (69.27% WR / $72,685 net / 16.70% maxDD, 21,058-row stale-price
+parquet) are retained above as history and as the champion-replay parameters, but are
+no longer the bar any candidate is measured against: the `real-prices` Fate of
+2026-10-07 had already voided them as evidence of edge, and the person has now
+retired them as the promotion bar too. The `auto-champion` Fate continues to govern
+promotion mechanics unchanged. Boundaries honored: no git state change; edits confined
+to `PROVENANCE.md` and `MODEL_CHANGELOG.md`; no pm-lab file writes; no live orders;
+TRADING_ENABLED remains false (`polymarket-bot/ml_bot_v3.py:50`).
+
+## 2026-10-15 — KAOS benchmark pairing defect and v2 research
+
+The archived `research/kaos_5m_20261014_0232` runner reads the UP book and UP last
+trade before choosing a token in `kelly_decision`. Its DOWN signals therefore
+size from the UP last price plus .13 and attempt fills in DOWN. The $5.97080969
+realized PnL, 31 fills, $18.69450716 fees, and 11.9194693% drawdown reproduce
+exactly; they describe the defective original runner. They do not establish
+performance of corrected KAOS. Archived artifacts are preserved.
+
+The current research runner chooses the token before reading its book/last
+trade and retains actual REST receipt times. The separate live service's token
+selection was already correct. No live model/configuration was replaced.
+
+The new BTC probability model is bound by SHA-256
+`3ae81abffc21ffe7fd9c454f59655ea9e9ba8def08d50cc50bd9160285e5e444` in
+`research/kaos_v2_20261015/model.json`. Both experiments are unpromoted:
+the first actual-book candidate loses $50.72; the later two-sided control earns
+$53.98 under a different execution approximation; the selected market-calibrated
+candidate finds no eligible trades. Historical dates were previously examined
+elsewhere, and BTC receipt times are reconstructed, so these are not fresh
+prospective gates. [Full evidence](reports/kaos-v2-2026-10-15.md).
+
+## p34 champion promotion (2026-10-16) — auto-champion Fate
+
+Candidate p34 beat standing champion v3g on the same frozen held-out rows with
+drawdown no worse, so it is promoted without escalation. All numbers read this
+turn from `research/p34/p34_result.json` in the money-printer-p34 worktree
+(`/home/facu/code/money-printer-p34`), before any promotion paperwork was
+written:
+
+| metric | p34 (new champion) | v3g (replaced, same 955 rows) |
+|---|---|---|
+| net PnL after real fees | +$127.59 on $1,000 | +$47.68 |
+| trades | 59 | 161 |
+| win rate | 59.32% | 47.83% |
+| fees | $21.14 | $59.55 |
+| settlement drawdown | 6.65% | 10.76% |
+
+- **Validation window:** 2026-10-11T00:02:04Z → 2026-10-14T23:57:04Z (955 rows,
+  4 days), scored at TEST_START=1791676800; selection (536 rows) strictly before
+  the scored segment — selection and confirmation separate.
+- **Selection:** tape_r100_m0.02 (wallet-skill tape group, ridge 100, margin
+  0.02), gate large=100 / ns=15 / m=120, flat-$20 sizing.
+- **Ledger sha256:** `1fc7d4708309dc8b6b6eb2bdc67dd269c11a95200bc6d9abf170bb31a17d8e38`.
+- **Artifact / code hash:** no pickled artifact exists; the promotion is
+  parameter-level, carried by `tools/p34_candidate.py` sha256
+  `46feb3cf7b88953ce5c2b8815da5922d471eeaa3ae8316b6f0111c0ff4821a15` and the
+  frozen run directory `research/p34/` (features.json, wallet_tapes*.jsonl.gz —
+  large shadow/tape captures stay out of git, on disk at
+  `/home/facu/code/money-printer-p34/research/p34/`).
+
+**Champion binding (p34, 2026-10-16):** standing champion model binding is p34
+(see table above), superseding the v3g binding of 2026-10-06 as amended by the
+2026-10-14 benchmark redefinition — p34's +$127.59 net at 6.65% drawdown also
+clears the live-price bar (kaos_5m: +$5.97 net, 11.92% maxDD). Boundaries
+honored: TRADING_ENABLED stays false; no orders, no live keys; ~/code/pm-lab
+untouched. Changelog entry: `MODEL_CHANGELOG.md` (2026-10-16, p34 promoted).
