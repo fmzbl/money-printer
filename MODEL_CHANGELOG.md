@@ -159,3 +159,17 @@ matched byte-for-byte). Ledger sha256
 
 Boundaries: TRADING_ENABLED stays false; no orders, no live keys;
 ~/code/pm-lab untouched.
+
+Caveats, read from disk or recomputed first-party from the frozen features on
+2026-10-16 (agent 33, auto-champion Fate verification):
+
+- Day-cluster bootstrap CI95 on the 59 trades: −1.17% .. +35.66% ROI/bet —
+  the point estimate is not statistically separated from zero at 4 days.
+- The P34b opposite-skill gate suppressed 105 of 164 gated signals on the
+  held-out segment (`candidate.flat_20.gates.opposite_skill = 105` in
+  p34_result.json).
+- 2c fill-stress on the same 955 rows: net +$177.56 (59 trades), recomputed
+  from frozen `research/p34/features.json` with the candidate script's own
+  functions; assignment-quoted selection-segment net of −$31.06 could NOT be
+  reproduced — the gated selection replay on the frozen 536 selection rows
+  recomputes to +$185.78 (43 trades, both days positive: +$83.73 / +$102.05).
